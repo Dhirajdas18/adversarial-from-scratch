@@ -1,4 +1,5 @@
 import { decodeWeights, fgsm, forward, softmax } from "./cnn.js";
+import { attackMessage } from "./readout.js";
 
 const CLASSES = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"];
 const $ = (id) => document.getElementById(id);
@@ -60,10 +61,17 @@ async function main() {
   let current = -1;
   const eps = $("eps");
   const epsValue = () => Number(eps.value) / 255;
-  eps.addEventListener("input", () => { $("eps-out").textContent = `${eps.value}/255`; });
+  let shown = false; // an attack is on screen: the slider re-runs it so pictures match the label
+  const showEps = () => {
+    $("eps-out").textContent = `${eps.value}/255`;
+    eps.setAttribute("aria-valuetext", `${eps.value}/255`);
+  };
+  showEps();
+  eps.addEventListener("input", () => { showEps(); if (shown) attack(); });
   $("attack").addEventListener("click", attack);
   function clearAttack() {
     for (const id of ["noise", "attacked"]) $(id).getContext("2d").clearRect(0, 0, 32, 32);
+    shown = false;
   }
   function attack() {
     const i = current, label = ph.label[i];
@@ -73,11 +81,8 @@ async function main() {
     const before = softmax(forward(params, photos[i]));
     const best = showTop(softmax(forward(params, adv)));
     const was = before.indexOf(Math.max(...before));
-    $("readout").textContent = best === label
-      ? `After the attack (ε = ${eps.value}/255) the network still says ${CLASSES[best]}: it held.`
-      : `After the attack (ε = ${eps.value}/255) the network says ${CLASSES[best]}` +
-        (was === label ? ` instead of ${CLASSES[label]}. ` : `. `) +
-        `No pixel moved by more than ${eps.value}/255.`;
+    $("readout").textContent = attackMessage(CLASSES, label, was, best, eps.value);
+    shown = true;
   }
   function pick(i) {
     if (current >= 0) buttons[current].setAttribute("aria-pressed", "false");

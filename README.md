@@ -11,7 +11,7 @@ mind under noise you cannot see.
 ## Features
 
 - [x] A CNN from scratch: convolution, ReLU, max-pool, softmax, backpropagation to weights and pixels; same gradients as PyTorch to 1e-10
-- [x] FGSM: one step along the sign of the gradient; same noise as IBM's Adversarial Robustness Toolbox
+- [x] FGSM: one step along the sign of the gradient; checked against IBM's Adversarial Robustness Toolbox
 - [ ] PGD: many small steps inside the noise budget, untargeted and targeted
 - [ ] Transfer: noise made on one network tried on another
 - [ ] Adversarial training: training on attacked photos
@@ -85,20 +85,23 @@ Accuracy on all 10,000 test photos, mean of the three networks from above.
 The noise (middle row, magnified 16 times so it shows) looks like static. Added at its real size,
 the photos look unchanged; every one of the six is now wrong.
 
-**Why it works: the network is close to linear in its pixels.** To first order, a step of ε along
+**Why it works: small changes add up across thousands of pixels.** To first order, a step of ε along
 the sign of the gradient raises the loss by ε × (sum of |gradient| over all 3,072 pixel values).
 Many tiny per-pixel nudges add up across thousands of inputs.
 
 <a href="docs/img/t2_linear.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t2_linear.png"><img src="docs/img/t2_linear.gif" alt="Mean loss increase against noise size on 1,000 test photos: the actual increase is 2.0, 4.3, 7.5, 9.2 and 9.1 while the straight-line prediction is 1.2, 2.5, 5.0, 9.9 and 19.9"></picture></a>
 
-On 1,000 test photos the actual loss rise tracks the straight-line prediction up to 8/255 (and
-beats it below 4/255, because the log loss curves upward as the wrong class takes over), then
-levels off once the photos are already misclassified.
+On 1,000 test photos the actual loss rises faster than the straight-line prediction up to 4/255
+(1.5 to 1.75 times it, because the log loss curves upward as the wrong class takes over), meets it
+near 8/255, then levels off once the photos are already misclassified. So the straight line
+understates the damage of small steps rather than explaining all of it.
 
 **Checked against a standard library.** On 500 test photos the PyTorch FGSM gives the same noise as
 IBM's Adversarial Robustness Toolbox (`FastGradientMethod`, L∞, ε = 8/255) on 470 photos exactly.
 On the other 30, 233 of 1,536,000 pixel values differ; at every one the gradient is below 9e-8
-(the typical size is 8e-3), so its sign is float32 rounding noise in either library. The NumPy FGSM
+(the typical size is 8e-3), so its sign is float32 rounding noise in either library. The
+headline numbers come from the GPU (MPS), where rounding at ReLU and max-pool boundaries flips a
+few more signs than on the CPU; on 1,000 photos this changed no prediction. The NumPy FGSM
 equals the PyTorch FGSM exactly in float64 (tests).
 
 ### The NumPy network and PyTorch agree

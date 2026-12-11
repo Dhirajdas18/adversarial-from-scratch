@@ -8,3 +8,40 @@ def test_photo_grid_is_plain_buttons():
     html, js = (SITE / "index.html").read_text(), (SITE / "lab.js").read_text()
     assert 'role="listbox"' not in html and '"option"' not in js
     assert "aria-pressed" in js
+
+
+def _readouts(cases):
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    script = f"""
+import {{ attackMessage }} from {json.dumps((SITE / "readout.js").as_uri())};
+const C = ["cat", "dog", "bird"];
+console.log(JSON.stringify({json.dumps(cases)}.map(([l, w, b]) => attackMessage(C, l, w, b, 8))));
+"""
+    out = subprocess.run(["node", "--input-type=module", "-"], input=script, capture_output=True,
+                         text=True, check=True)
+    return json.loads(out.stdout)
+
+
+def test_attack_readout_names_what_changed():
+    # (true label, guess before, guess after)
+    held, fooled, same_wrong, fixed, other_wrong = _readouts(
+        [[0, 0, 0], [0, 0, 1], [0, 2, 2], [0, 2, 0], [0, 2, 1]])
+    assert "held" in held
+    assert "dog instead of cat" in fooled
+    assert "already wrong" in same_wrong and "held" not in same_wrong
+    assert "right" in fixed and "held" not in fixed
+    assert "already wrong" in other_wrong and "dog" in other_wrong
+
+
+def test_slider_reruns_a_shown_attack_and_speaks_its_unit():
+    js = (SITE / "lab.js").read_text()
+    assert "aria-valuetext" in js
+    listener = js[js.index('eps.addEventListener("input"'):].split("});")[0]
+    assert "attack()" in listener
