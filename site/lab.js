@@ -1,0 +1,71 @@
+import { decodeWeights, forward, softmax } from "./cnn.js";
+
+const CLASSES = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"];
+const $ = (id) => document.getElementById(id);
+
+function toPhoto(b64) {
+  const bin = atob(b64);
+  const px = new Float32Array(3072);
+  for (let i = 0; i < 3072; i++) px[i] = bin.charCodeAt(i) / 255;
+  return px;
+}
+
+function draw(canvas, px) {
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(32, 32);
+  for (let k = 0; k < 1024; k++) {
+    img.data[4 * k] = Math.round(px[k] * 255);
+    img.data[4 * k + 1] = Math.round(px[1024 + k] * 255);
+    img.data[4 * k + 2] = Math.round(px[2048 + k] * 255);
+    img.data[4 * k + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function showTop(probs) {
+  const order = [...probs.keys()].sort((a, b) => probs[b] - probs[a]).slice(0, 3);
+  $("top").innerHTML = order.map((k) =>
+    `<li><span>${CLASSES[k]}</span><span class="bar"><span style="transform:scaleX(${probs[k]})"></span></span>` +
+    `<span class="p">${(100 * probs[k]).toFixed(1)}%</span></li>`).join("");
+  return order[0];
+}
+
+async function main() {
+  const [w, ph] = await Promise.all([
+    fetch("data/normal_s0.json").then((r) => r.json()),
+    fetch("data/lab_photos.json").then((r) => r.json()),
+  ]);
+  const params = decodeWeights(w);
+  const photos = ph.b64.map(toPhoto);
+  const grid = $("photos");
+  const buttons = photos.map((px, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", "false");
+    b.setAttribute("aria-label", `test photo ${ph.index[i]}, ${CLASSES[ph.label[i]]}`);
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    draw(c, px);
+    b.append(c);
+    b.addEventListener("click", () => pick(i));
+    grid.append(b);
+    return b;
+  });
+  let current = -1;
+  function pick(i) {
+    if (current >= 0) buttons[current].setAttribute("aria-selected", "false");
+    current = i;
+    buttons[i].setAttribute("aria-selected", "true");
+    draw($("big"), photos[i]);
+    $("f-index").textContent = `#${ph.index[i]} of the 10,000 test photos`;
+    $("f-true").textContent = CLASSES[ph.label[i]];
+    const best = showTop(softmax(forward(params, photos[i])));
+    $("readout").textContent = best === ph.label[i]
+      ? `The network says ${CLASSES[best]}: right.`
+      : `The network says ${CLASSES[best]}, but it is a ${CLASSES[ph.label[i]]}.`;
+  }
+  pick(0);
+}
+
+main().catch((e) => { $("readout").textContent = `Could not load the network: ${e.message}`; });
