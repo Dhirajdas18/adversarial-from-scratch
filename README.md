@@ -13,7 +13,7 @@ the network, running in your browser, change its mind under noise you cannot see
 - [x] A CNN from scratch: convolution, ReLU, max-pool, softmax, backpropagation to weights and pixels; same gradients as PyTorch to 1e-10
 - [x] FGSM: one step along the sign of the gradient; checked against IBM's Adversarial Robustness Toolbox
 - [x] PGD: many small steps inside the noise budget, untargeted and targeted; checked against IBM's Adversarial Robustness Toolbox
-- [ ] Transfer: noise made on one network tried on another
+- [x] Transfer: noise made on one network tried on another (other seed, and a dense network)
 - [ ] Adversarial training: training on attacked photos
 - [ ] Honest evaluation: accuracy against noise size under every attack, including AutoAttack
 
@@ -165,6 +165,50 @@ Targeted runs have far more such gradients: once the network is sure of the targ
 of its loss underflows to almost zero, and its sign becomes rounding noise. The
 NumPy PGD equals the PyTorch PGD exactly in float64 (tests).
 
+### Transfer: noise built on one network, tried on another
+
+So far the attacker knew the network's weights. Here the noise is built on one network and shown
+to another it never saw: another training seed of the same CNN, or a different architecture, a
+dense network that sees the photo as one list of 3,072 numbers (3072 → 512 → 512 → 10, trained
+with the same recipe; 54.0% on the test photos, against the CNN's 84.1%). Six networks, every
+pair, all 10,000 test photos, ε = 8/255.
+
+<a href="docs/img/t4_matrix.png"><img src="docs/img/t4_matrix.png" alt="Two 6 by 6 tables of accuracy, source network by target network, for FGSM and PGD: CNN to other CNN 7 to 8% under PGD, CNN to dense network 53%, dense network to CNN 76 to 77%, dense network to other dense network 14 to 15%"></a>
+
+Accuracy of the target under PGD noise built on the source (mean and range over the pairs):
+
+| noise built on → tried on | accuracy | without noise | with random ±ε noise | lost beyond random noise |
+|---|---|---|---|---|
+| CNN → other CNN (6 pairs) | **7.3%** (6.9–7.9) | 84.1% | 74.5% | 67.2 points |
+| dense → other dense (6 pairs) | 14.4% (13.9–15.1) | 54.0% | 54.0% | 39.5 points |
+| CNN → dense (9 pairs) | 52.8% (52.5–53.0) | 54.0% | 54.0% | 1.1 points |
+| dense → CNN (9 pairs) | 76.5% (76.0–77.1) | 84.1% | 74.5% | −2.0 points |
+
+- **Noise transfers between networks of the same kind.** Built on one CNN, it leaves a CNN
+  trained from a different seed at 7.3%, nearly as bad as on the network it was built on (0.0%).
+- **It does not transfer between the two architectures.** CNN noise costs the dense network 1.1
+  points more than random noise does; dense-network noise costs the CNN 2.0 points *less* than
+  random noise of the same size.
+- **Aiming transfers less.** Targeted PGD reaches its chosen class on 99.99–100% of photos on the
+  CNN it was built on, 39.5% (37.0–41.2) on another CNN, and 5.3% on the dense network.
+
+<a href="docs/img/t4_why.png"><img src="docs/img/t4_why.png" alt="Accuracy points lost beyond random noise against the share of pixel-gradient signs that agree between two networks: CNN pairs 55% and 67 points, dense pairs 70% and 40 points, cross pairs 50.4% and about 0 points"></a>
+
+**Why:** an attack follows the sign of the pixel gradient. On 1,000 test photos, two CNNs agree on
+the sign of 54.7% of pixel gradients and two dense networks on 70.2%, while a CNN and a dense
+network agree on 50.4%, which is what coin flips would give. Where the gradients agree only by
+chance, the noise does nothing beyond random noise. More agreement does not simply mean more
+transfer, though: the dense pairs agree more than the CNN pairs but lose fewer points.
+
+<a href="docs/img/t4_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t4_eps.png"><img src="docs/img/t4_eps.gif" alt="Accuracy against noise size for noise built on CNN s0: on CNN s0 itself PGD gives 0.1% at 4/255 and 0% from 8/255; on CNN s1 transferred PGD falls to 7.1% at 8/255 and 0.4% at 16/255, transferred FGSM to 27.6% and 15.4%; on the dense network both stay near 53%"></picture></a>
+
+Across noise sizes (noise built on CNN s0): on another CNN, transferred PGD falls to 7.1% at 8/255
+and 0.4% at 16/255, and stays stronger than transferred FGSM (27.6% and 15.4%). On the dense
+network both stay between 51.9% and 54.2% at every size.
+
+So a CNN like this is not safe just because its weights are secret: an attacker who trains a
+similar network can build noise that fools it.
+
 ### The NumPy network and PyTorch agree
 
 - Every layer, the whole network, the gradient for the input pixels and three SGD steps match
@@ -184,6 +228,8 @@ uv run adv train normal --seed 0   # about 2 minutes on an Apple-silicon GPU; re
 uv run adv report 1                # rebuilds docs/img and docs/data for topic 1
 uv run adv report 2                # FGSM against noise size (about 30 seconds)
 uv run adv report 3                # PGD, step sweep and targeted (about 10 minutes)
+uv run adv train mlp --seed 0      # the dense network (about 30 seconds)
+uv run adv report 4                # transfer between 6 networks (about 2 minutes)
 ```
 
 ```python
@@ -205,6 +251,7 @@ x_adv = attacks.pgd(p, X[:10], y[:10], 8 / 255, 2 / 255, 20, target=(y[:10] + 1)
 | `adv/layers.py` | Convolution, ReLU, max-pool, dense and softmax log loss, forward and backward, in NumPy |
 | `adv/net.py` | The network in NumPy: forward, gradients for weights and pixels, PyTorch's SGD step |
 | `adv/attacks.py`, `adv/tattacks.py` | The attacks in NumPy, and the same in PyTorch for all 10,000 test photos |
+| `adv/mlp.py` | The dense network (transfer topic) in NumPy, same interface as `adv/net.py` |
 | `adv/torchnet.py` | The same network in PyTorch, with one-to-one weight conversion |
 | `adv/train.py` | Training on the GPU with on-device augmentation and resumable checkpoints |
 | `adv/report.py`, `adv/cli.py` | `adv report <topic>` and `adv train`: charts and the numbers behind them in `docs/` |
