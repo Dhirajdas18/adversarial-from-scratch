@@ -299,3 +299,180 @@ def topic2(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
 
 def _stats(v) -> dict:
     return {"mean": float(np.mean(v)), "min": float(min(v)), "max": float(max(v))}
+
+
+PGD_STEPS = 20  # fixed in advance; step size alpha = eps / 4 (8/255 -> 2/255)
+STEP_SWEEP = (1, 2, 5, 10, 20, 50, 100)
+
+
+def _targets(y, seed):
+    """A random class other than the true one for every photo, fixed by the seed."""
+    return (y + 1 + np.random.default_rng(seed).integers(9, size=len(y))) % 10
+
+
+def _pgd_all(p, X, y, eps, steps, alpha, seed, target=None, batch=1000):
+    """PGD on the GPU in batches; the random start for every batch is drawn on the CPU from a
+    generator seeded by (seed, batch), so the same seed gives the same start for any step count."""
+    from adv import tattacks
+
+    dev = _device()
+    m = torchnet.from_numpy(p).to(dev)
+    out = []
+    for b, i in enumerate(range(0, len(X), batch)):
+        xb = torch.tensor(X[i:i + batch])
+        g = torch.Generator().manual_seed(seed * 1000 + b)
+        d0 = (torch.rand(xb.shape, generator=g) * 2 - 1) * eps
+        t = None if target is None else torch.tensor(target[i:i + batch], device=dev)
+        out.append(tattacks.pgd(m, xb.to(dev), torch.tensor(y[i:i + batch], device=dev), eps,
+                                alpha, steps, delta0=d0.to(dev), target=t).cpu())
+    return torch.cat(out).numpy()
+
+
+def _pgd_art_match(p, X, y) -> dict:
+    from art.attacks.evasion import ProjectedGradientDescent
+    from art.estimators.classification import PyTorchClassifier
+
+    from adv import tattacks
+
+    m = torchnet.from_numpy(p)
+    clf = PyTorchClassifier(m, torch.nn.CrossEntropyLoss(), (3, 32, 32), 10,
+                            clip_values=(0.0, 1.0), device_type="cpu")
+    res = {}
+    for mode, target in (("untargeted", None), ("targeted", _targets(y, 0))):
+        art = ProjectedGradientDescent(clf, eps=EPS_HEAD, eps_step=EPS_HEAD / 4,
+                                       max_iter=PGD_STEPS, num_random_init=0,
+                                       targeted=target is not None, batch_size=100, verbose=False)
+        theirs = art.generate(X, y=np.eye(10)[y if target is None else target])
+        ours = tattacks.pgd(m, torch.tensor(X), torch.tensor(y), EPS_HEAD, EPS_HEAD / 4, PGD_STEPS,
+                            target=None if target is None else torch.tensor(target)).numpy()
+        diff = np.abs(ours - theirs).reshape(len(X), -1).max(1)
+        g_ours, g_art = _predict_all(p, ours).argmax(1), _predict_all(p, theirs).argmax(1)
+        aim = y if target is None else target  # untargeted hit: guess != y; targeted: == target
+        hit_o, hit_a = (g_ours != aim, g_art != aim) if target is None else (g_ours == aim,
+                                                                            g_art == aim)
+        res[mode] = {"photos": len(X), "identical": int((diff < 1e-6).sum()),
+                     "same_guess": int((g_ours == g_art).sum()),
+                     "ours_hit": int(hit_o.sum()), "art_hit": int(hit_a.sum())}
+    return res
+
+
+def _pgd_eps_chart(result, fig_dir, animate) -> None:
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.4))
+    e255 = [round(e * 255) for e in result["eps"]]
+    for key, color, ls, label in (("random", plots.MUTED, "--", "random ±ε noise"),
+                                  ("fgsm", plots.SERIES[1], "-", "FGSM (one step)"),
+                                  ("pgd", plots.SERIES[7], "-", f"PGD ({PGD_STEPS} steps)")):
+        per = np.array(result[key]["per_seed"])
+        for row in per:
+            ax.plot(e255, row, color=color, lw=0.8, ls=ls, alpha=0.5)
+        ax.plot(e255, per.mean(0), color=color, lw=2.2, ls=ls, marker="o", ms=4, label=label)
+    ax.set_xticks(e255)
+    ax.set_ylim(0, 1)
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    ax.set_xlabel("noise size ε, in 255ths (largest change to any pixel)")
+    ax.set_ylabel("accuracy on the 10,000 test photos")
+    ax.legend(loc="lower left", bbox_to_anchor=(0.45, 0.25), frameon=False, fontsize=9)
+    ax.set_title("Many small steps find what one step misses")
+    plots.save(fig, fig_dir, "t3_eps", animate)
+
+
+def _steps_chart(result, fig_dir) -> None:
+    import matplotlib.pyplot as plt
+
+    s = result["steps"]
+    fig, ax = plt.subplots(figsize=(7.5, 4.0))
+    per = np.array(s["per_seed"])
+    for row in per:
+        ax.plot(s["steps"], row, color=plots.SERIES[7], lw=0.8, alpha=0.5)
+    ax.plot(s["steps"], per.mean(0), color=plots.SERIES[7], lw=2.2, marker="o", ms=4)
+    ax.set_xscale("log")
+    ax.set_xticks(s["steps"], [str(k) for k in s["steps"]])
+    ax.minorticks_off()
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.1%}")
+    ax.set_xlabel("PGD steps (ε = 8/255, step 2/255, same random start)")
+    ax.set_ylabel("accuracy on the 10,000 test photos")
+    ax.set_title("More steps never help the network")
+    plots.save(fig, fig_dir, "t3_steps", animate=False)
+
+
+def _targeted_chart(p, X, y, fig_dir) -> list:
+    """One photo pushed towards every other class at 8/255."""
+    import matplotlib.pyplot as plt
+
+    from adv import attacks
+
+    i = 0
+    x = np.repeat(X[i:i + 1], 10, axis=0)
+    t = np.arange(10)
+    xa = attacks.pgd(p, x, np.full(10, y[i]), EPS_HEAD, EPS_HEAD / 4, PGD_STEPS, target=t)
+    prob = net.predict_proba(p, xa)
+    fig, axes = plt.subplots(2, 5, figsize=(11, 5.8))
+    rows = []
+    for k, ax in enumerate(axes.ravel()):
+        img = X[i] if k == y[i] else xa[k]
+        pr = net.predict_proba(p, X[i:i + 1])[0] if k == y[i] else prob[k]
+        g = int(pr.argmax())
+        ax.imshow(np.clip(img, 0, 1).transpose(1, 2, 0), interpolation="nearest")
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.grid(False)
+        head = "original" if k == y[i] else f"aim: {data.CLASSES[k]}"
+        ax.set_title(f"{head}\nsays {data.CLASSES[g]} {pr[g]:.0%}", fontsize=9,
+                     color=plots.TEXT if k == y[i] or g == k else plots.SERIES[7])
+        if k != y[i]:
+            rows.append({"target": data.CLASSES[k], "guess": data.CLASSES[g],
+                         "prob": float(pr[g])})
+    fig.suptitle(f"Test photo #{i} ({data.CLASSES[y[i]]}), pushed towards each other class with "
+                 "targeted PGD at 8/255 (seed 0)", x=0.02, ha="left", fontsize=12,
+                 fontweight="semibold", color=plots.TEXT)
+    fig.tight_layout()
+    fig.subplots_adjust(top=0.86, hspace=0.3)
+    plots.save(fig, fig_dir, "t3_targeted", animate=False)
+    return rows
+
+
+def topic3(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
+           models: Path = Path("models"), n_test=None, n_art=500, steps_sweep=STEP_SWEEP) -> dict:
+    from adv import attacks
+
+    plots.style()
+    fig_dir, data_dir = out / "img", out / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    X, y = data.load(False)
+    if n_test:
+        X, y = X[:n_test], y[:n_test]
+    params = {s: torchnet.load_npz(models / f"normal_s{s}.npz") for s in seeds}
+    acc = lambda p, xa: float((_predict_all(p, xa).argmax(1) == y).mean())  # noqa: E731
+    fg, pg, rd, ts, sw = [], [], [], [], []
+    for s in seeds:
+        p, rng, tgt = params[s], np.random.default_rng(s), _targets(y, s)
+        fg.append([acc(p, _fgsm_all(p, X, y, e)) for e in EPS])
+        rd.append([acc(p, attacks.random_sign(X, e, rng)) for e in EPS])
+        pg.append([acc(p, _pgd_all(p, X, y, e, PGD_STEPS, e / 4, s)) for e in EPS])
+        ts.append([float((_predict_all(p, _pgd_all(p, X, y, e, PGD_STEPS, e / 4, s, tgt))
+                          .argmax(1) == tgt).mean()) for e in EPS])
+        sw.append([acc(p, _pgd_all(p, X, y, EPS_HEAD, k, EPS_HEAD / 4, s)) for k in steps_sweep])
+    pack = lambda v: {"per_seed": v, "mean": np.mean(v, 0).tolist()}  # noqa: E731
+    i8 = EPS.index(EPS_HEAD)
+    sw_a = np.array(sw)
+    result = {
+        "eps": list(EPS), "test_photos": len(X), "steps_used": PGD_STEPS, "alpha": "eps/4",
+        "fgsm": pack(fg), "pgd": pack(pg), "random": pack(rd), "targeted_success": pack(ts),
+        "steps": {"steps": list(steps_sweep), **pack(sw)},
+        "at_8": {"pgd_acc": _stats([r[i8] for r in pg]), "fgsm_acc": _stats([r[i8] for r in fg]),
+                 "targeted_success": _stats([r[i8] for r in ts])},
+        "sanity": {
+            "pgd_le_fgsm_every_eps_and_seed": bool(np.all(np.array(pg) <= np.array(fg))),
+            "acc_at_16_max": float(max(r[-1] for r in pg)),
+            "steps_largest_rise": float(np.max(np.diff(sw_a, axis=1))) if sw_a.shape[1] > 1
+            else 0.0,
+        },
+        "art_match": _pgd_art_match(params[seeds[0]], X[:n_art], y[:n_art]),
+    }
+    result["targeted_example"] = _targeted_chart(params[seeds[0]], X, y, fig_dir)
+    _pgd_eps_chart(result, fig_dir, animate)
+    _steps_chart(result, fig_dir)
+    (data_dir / "t3.json").write_text(json.dumps(result, indent=1))
+    return result

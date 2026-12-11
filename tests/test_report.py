@@ -3,7 +3,7 @@ import json
 import pytest
 
 from adv import data, train
-from adv.report import topic1, topic2
+from adv.report import topic1, topic2, topic3
 
 pytestmark = pytest.mark.skipif(not data.available(), reason="CIFAR-10 not cached")
 
@@ -43,3 +43,22 @@ def test_topic2_writes_outputs(tmp_path):
     a = d["art_match"]
     assert a["photos"] == 20 and (a["identical"] == 20 or a["max_abs_grad_where_differ"] < 1e-7)
     assert len(d["linear"]["actual"]) == 5
+
+
+def test_topic3_writes_outputs(tmp_path):
+    models = tmp_path / "models"
+    for s in (0, 1):
+        train.train(seed=s, epochs=1, device="cpu", limit=256, out=tmp_path / "runs",
+                    models=models)
+    topic3(tmp_path / "docs", animate=False, seeds=(0, 1), models=models, n_test=100, n_art=10,
+           steps_sweep=(1, 5))
+    for name in ("t3_eps", "t3_steps", "t3_targeted"):
+        assert (tmp_path / "docs" / "img" / f"{name}.png").exists()
+    d = json.loads((tmp_path / "docs" / "data" / "t3.json").read_text())
+    assert len(d["pgd"]["per_seed"]) == 2 and len(d["targeted_success"]["mean"]) == 6
+    assert d["pgd"]["per_seed"][0][0] == d["fgsm"]["per_seed"][0][0]  # eps 0: no change
+    # eps 0 adds no noise: the target is "hit" only where the clean guess is already wrong
+    assert d["targeted_success"]["per_seed"][0][0] <= 1 - d["pgd"]["per_seed"][0][0]
+    assert set(d["sanity"]) == {"pgd_le_fgsm_every_eps_and_seed", "acc_at_16_max",
+                                "steps_largest_rise"}
+    assert d["art_match"]["untargeted"]["photos"] == 10 and len(d["targeted_example"]) == 9
