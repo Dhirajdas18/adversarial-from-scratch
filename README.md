@@ -5,14 +5,14 @@ convolutional network for CIFAR-10 photos from first principles in NumPy, attack
 at most 8/255 per pixel, and trains it to resist. Every gradient is checked against PyTorch.
 
 **Live lab:** [dhirajdas18.github.io/adversarial-from-scratch](https://dhirajdas18.github.io/adversarial-from-scratch/):
-pick one of 100 test photos, press Attack, and watch the network, running in your browser, change its
-mind under noise you cannot see.
+pick one of 100 test photos, attack it with FGSM or PGD (aimed at any class you choose), and watch
+the network, running in your browser, change its mind under noise you cannot see.
 
 ## Features
 
 - [x] A CNN from scratch: convolution, ReLU, max-pool, softmax, backpropagation to weights and pixels; same gradients as PyTorch to 1e-10
 - [x] FGSM: one step along the sign of the gradient; checked against IBM's Adversarial Robustness Toolbox
-- [ ] PGD: many small steps inside the noise budget, untargeted and targeted
+- [x] PGD: many small steps inside the noise budget, untargeted and targeted; checked against IBM's Adversarial Robustness Toolbox
 - [ ] Transfer: noise made on one network tried on another
 - [ ] Adversarial training: training on attacked photos
 - [ ] Honest evaluation: accuracy against noise size under every attack, including AutoAttack
@@ -104,6 +104,64 @@ headline numbers come from the GPU (MPS), where rounding at ReLU and max-pool bo
 few more signs than on the CPU; on 1,000 photos this changed no prediction. The NumPy FGSM
 equals the PyTorch FGSM exactly in float64 (tests).
 
+### PGD: many small steps
+
+Projected Gradient Descent (Madry et al., 2018) starts at a random point inside the noise budget,
+then takes many small FGSM-style steps. After each step it clips the photo to [0, 1] and pulls any
+pixel that strayed more than ε from the original back to the edge of the budget. Settings, fixed
+before any run: 20 steps of size ε/4 (2/255 at the standard 8/255), one random start.
+
+<a href="docs/img/t3_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t3_eps.png"><img src="docs/img/t3_eps.gif" alt="Test accuracy against noise size for random noise, FGSM and PGD: PGD is lowest at every size, 31.4% at 1/255, 4.9% at 2/255 and 0% from 4/255"></picture></a>
+
+| ε (in 255ths) | 0 | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|---|
+| PGD, 20 steps | 84.1% | 31.4% | 4.9% | 0.02% | **0.00%** | 0.00% |
+| FGSM | 84.1% | 40.7% | 17.0% | 4.2% | 2.2% | 3.2% |
+| random ±ε noise | 84.1% | 84.0% | 83.9% | 82.6% | 74.6% | 50.6% |
+
+Accuracy on all 10,000 test photos, mean of the three networks.
+
+- **At 8/255 PGD leaves no test photo right**, on every one of the three networks (0 of 10,000
+  each). FGSM left 2.2%.
+- **PGD beats FGSM at every noise size** on every network, and FGSM's odd rise from 8/255 to 16/255
+  is gone: small steps do not overshoot.
+- **Even 2/255 leaves only 4.9% right**, against 84.1% without noise. That is a change of at most
+  2 brightness levels out of 255 in any pixel.
+
+**Sanity checks from the literature** (Carlini et al., 2019, "On evaluating adversarial
+robustness"), all passed and recorded in `docs/data/t3.json`: PGD is at least as strong as FGSM at
+every ε and seed; accuracy at 16/255 is 0%; and more steps never raise accuracy.
+
+<a href="docs/img/t3_steps.png"><img src="docs/img/t3_steps.png" alt="Accuracy at 8/255 against the number of PGD steps: 12.2% after 1 step, 0.6% after 2, 0% from 5 steps to 100"></a>
+
+With the same random start, accuracy at 8/255 is 12.2% after 1 step, 0.6% after 2 and 0% from 5
+steps on. One step from a random start is weaker than FGSM (2.2%), because it can only move
+2/255 from a random point; it is the steps that add up.
+
+### Targeted: make it say any class
+
+The same attack can aim at a class: instead of raising the loss of the true class, it lowers the
+loss of a chosen one. Every test photo got a random target other than its true class.
+
+| ε (in 255ths) | 0 | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|---|
+| network says the target | 1.7% | 23.6% | 64.1% | 97.7% | **100%** | 100% |
+
+At 8/255 targeted PGD reaches its chosen class on all 10,000 test photos, on all three networks.
+(At ε = 0 the 1.7% are photos the network already got wrong in exactly that way.)
+
+<a href="docs/img/t3_targeted.png"><img src="docs/img/t3_targeted.png" alt="The same cat photo pushed towards each of the nine other classes at 8/255; in all nine the network says the aimed-at class with 100% confidence, and the photos look the same as the original"></a>
+
+The same cat, nine ways: aimed at each other class, the network says that class at 100% (rounded)
+every time, and the nine photos look alike.
+
+**Checked against a standard library.** With no random start, our PGD and the Adversarial
+Robustness Toolbox's `ProjectedGradientDescent` (same ε, step and 20 steps) give the same final
+guess on all 500 test photos tried, untargeted and targeted, and both fool the network on all 500.
+The noise itself is identical on 469 of 500 photos untargeted but only 11 of 500 targeted: a sign
+flip at a near-zero gradient changes one step, and 20 steps let it spread through the photo. The
+NumPy PGD equals the PyTorch PGD exactly in float64 (tests).
+
 ### The NumPy network and PyTorch agree
 
 - Every layer, the whole network, the gradient for the input pixels and three SGD steps match
@@ -122,6 +180,7 @@ ADV_DOWNLOAD=1 uv run pytest -q    # first run fetches CIFAR-10 (pinned by SHA-2
 uv run adv train normal --seed 0   # about 2 minutes on an Apple-silicon GPU; resumes if stopped
 uv run adv report 1                # rebuilds docs/img and docs/data for topic 1
 uv run adv report 2                # FGSM against noise size (about 30 seconds)
+uv run adv report 3                # PGD, step sweep and targeted (about 10 minutes)
 ```
 
 ```python
@@ -132,6 +191,7 @@ p = torchnet.load_npz("models/normal_s0.npz")
 net.predict(p, X[:10])                      # NumPy forward pass
 loss, grads, dx = net.loss_grads(p, X[:10], y[:10])   # dx: gradient for every pixel
 x_adv = attacks.fgsm(p, X[:10], y[:10], 8 / 255)        # one FGSM step
+x_adv = attacks.pgd(p, X[:10], y[:10], 8 / 255, 2 / 255, 20, target=(y[:10] + 1) % 10)
 ```
 
 ## Design
@@ -145,7 +205,7 @@ x_adv = attacks.fgsm(p, X[:10], y[:10], 8 / 255)        # one FGSM step
 | `adv/torchnet.py` | The same network in PyTorch, with one-to-one weight conversion |
 | `adv/train.py` | Training on the GPU with on-device augmentation and resumable checkpoints |
 | `adv/report.py`, `adv/cli.py` | `adv report <topic>` and `adv train`: charts and the numbers behind them in `docs/` |
-| `site/cnn.js` | The forward pass, pixel gradient and FGSM in JavaScript for the live lab, tested against NumPy through Node |
+| `site/cnn.js` | The forward pass, pixel gradient, FGSM and PGD in JavaScript for the live lab, tested against NumPy through Node |
 
 - **NumPy builds everything first.** PyTorch trains at full size only after the NumPy version of
   each piece is shown to compute the same thing.
