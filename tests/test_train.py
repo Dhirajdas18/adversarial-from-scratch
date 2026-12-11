@@ -68,3 +68,17 @@ def test_train_mlp_runs_and_saves(tmp_path):
     r = train.train("mlp", seed=0, epochs=1, device="cpu", limit=256, out=tmp_path / "runs",
                     models=tmp_path / "models")
     assert set(torchnet.load_npz(r["path"])) == set(mlp.KEYS)
+
+
+def test_cli_accepts_every_training_kind():
+    from unittest import mock
+
+    from adv import cli
+
+    for kind in train.KINDS:
+        with mock.patch.object(train, "train") as t, \
+                mock.patch("sys.argv", ["adv", "train", kind, "--seed", "1"]):
+            cli.main()
+        assert t.call_args.args[0] == kind
+    with mock.patch("sys.argv", ["adv", "train", "nope"]), pytest.raises(SystemExit):
+        cli.main()

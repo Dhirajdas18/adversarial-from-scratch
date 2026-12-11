@@ -5,10 +5,12 @@ from pathlib import Path
 
 
 def main() -> None:
+    from adv import train
+
     parser = argparse.ArgumentParser(prog="adv")
     sub = parser.add_subparsers(dest="cmd", required=True)
     tr = sub.add_parser("train", help="train one network (resumes from its checkpoint)")
-    tr.add_argument("kind", choices=["normal"])
+    tr.add_argument("kind", choices=train.KINDS)
     tr.add_argument("--seed", type=int, default=0)
     tr.add_argument("--epochs", type=int, default=30)
     tr.add_argument("--device", default="mps")
@@ -20,8 +22,6 @@ def main() -> None:
     rep.add_argument("--no-gif", action="store_true", help="PNG only (faster)")
     args = parser.parse_args()
     if args.cmd == "train":
-        from adv import train
-
         train.train(args.kind, args.seed, args.epochs, args.device, args.limit, args.out)
     else:
         from adv import report
