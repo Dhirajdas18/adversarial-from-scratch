@@ -1,0 +1,26 @@
+{
+ "params": 106538,
+ "clean_acc": {
+  "mean": 0.8408666666666668,
+  "min": 0.8388,
+  "max": 0.8423,
+  "per_seed": [
+   0.8423,
+   0.8388,
+   0.8415
+  ]
+ },
+ "val_acc_final": [
+  0.8466,
+  0.8448,
+  0.8462
+ ],
+ "epochs": 30,
+ "seconds_per_epoch": 3.44,
+ "numpy_vs_torch": {
+  "test_photos": 1000,
+  "max_logit_diff_float32": 3.814697265625e-05,
+  "same_predictions": 1000,
+  "max_grad_diff_float64": 6.938893903907228e-16
+ }
+}
