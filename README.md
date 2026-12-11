@@ -6,7 +6,8 @@ at most 8/255 per pixel, and trains it to resist. Every gradient is checked agai
 
 **Live lab:** [dhirajdas18.github.io/adversarial-from-scratch](https://dhirajdas18.github.io/adversarial-from-scratch/):
 pick one of 100 test photos, attack it with FGSM or PGD (aimed at any class you choose), and watch
-the network, running in your browser, change its mind under noise you cannot see.
+the network, running in your browser, change its mind under noise you cannot see. Then switch to
+the network trained on attacked photos and see how much harder it is to fool.
 
 ## Features
 
@@ -14,7 +15,7 @@ the network, running in your browser, change its mind under noise you cannot see
 - [x] FGSM: one step along the sign of the gradient; checked against IBM's Adversarial Robustness Toolbox
 - [x] PGD: many small steps inside the noise budget, untargeted and targeted; checked against IBM's Adversarial Robustness Toolbox
 - [x] Transfer: noise made on one network tried on another (other seed, and a dense network)
-- [ ] Adversarial training: training on attacked photos
+- [x] Adversarial training: training on attacked photos (PGD, Madry et al. 2018)
 - [ ] Honest evaluation: accuracy against noise size under every attack, including AutoAttack
 
 ## Findings
@@ -213,6 +214,58 @@ So a CNN like this is not safe just because its weights are secret: an attacker 
 same architecture on the same photos (here only the seed differed) can build noise that fools it.
 Noise built on a different architecture did not.
 
+### Adversarial training: train on attacked photos
+
+The defence (Madry et al., 2018): during training, replace every batch by its PGD-attacked
+version (10 steps of 2/255 at ε = 8/255, random start) and learn from those instead. Everything
+else is the same recipe as the normal network, seeds 0–2, and the final model is kept (no epoch
+picked by looking at results). The PyTorch training step is checked equal to the same step built
+from the NumPy pieces (attack, gradients, SGD) in float64 (tests).
+
+<a href="docs/img/t5_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t5_eps.png"><img src="docs/img/t5_eps.gif" alt="Test accuracy against noise size: normally trained network 84.1% clean falling to 0.02% under PGD at 4/255 and 0% from 8/255; adversarially trained network 57.3% clean, 44.9% at 4/255, 33.2% at 8/255 and 13.4% at 16/255 under PGD"></picture></a>
+
+| ε (in 255ths) | 0 | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|---|
+| normal training, PGD | 84.1% | 31.4% | 4.9% | 0.02% | 0.00% | 0.00% |
+| adversarial training, PGD | 57.3% | 54.0% | 50.9% | 44.9% | **33.2%** | 13.4% |
+| adversarial training, FGSM | 57.3% | 54.1% | 51.0% | 45.3% | 35.0% | 19.9% |
+
+Accuracy on all 10,000 test photos, mean of three networks of each kind; PGD-20 with step ε/4.
+
+- **Robust accuracy at 8/255 goes from 0% to 33.2%** (33.1–33.2% across seeds; the worst of FGSM
+  and PGD for every network). AutoAttack, a stronger independent attack, is next; it can only
+  lower this number.
+- **It costs 26.8 points of clean accuracy**: 57.3% (56.7–58.1%) against 84.1%. A robust
+  network is a less accurate one, at least at this size.
+- **It costs 6.4 times the training time**: 22.2 s an epoch against 3.4 s, because every batch
+  is attacked with 10 gradient steps first (about 11 minutes a network on an Apple-silicon GPU).
+
+<a href="docs/img/t5_grads.png"><img src="docs/img/t5_grads.png" alt="Six test photos with the pixel gradients of the normal and the adversarially trained network: the normal network's gradients look like coloured static, the robust network's follow the outlines of the cat, the ships, the airplane and the frogs"></a>
+
+**The robust network looks at the picture.** The pixel gradient says which way each pixel would
+have to move to hurt the network. For the normal network it looks like static: tiny changes
+anywhere matter. For the robust network it traces the cat, the boats, the plane and the frogs:
+to fool it, the noise has to change the object.
+
+**Checks** (all on the robust networks):
+
+- **More steps never help the network:** at 8/255, 51.4% after 1 step, 36.8% after 5, 33.2%
+  after 20 and 33.1% after 100 (never rising by more than 0.1 point, the limit fixed in advance).
+- **A huge noise still breaks it:** at 64/255, accuracy is 0.02%.
+- **PGD at least as strong as FGSM: failed by one photo.** In 1 of the 18 settings (seed 0,
+  ε = 1/255) PGD left 0.01 points more photos right than FGSM; in every other setting PGD was
+  as strong or stronger, by up to 6.6 points at 16/255. The rule was fixed before the run, so it
+  is reported as failed. This is one reason robust accuracy is always taken as the worst over all
+  attacks.
+- **Against a standard library:** on 500 test photos, IBM's Adversarial Robustness Toolbox's PGD
+  (no random start, 20 steps) and ours give the same noise on 499 and the same guess on all 500,
+  and both leave 31.8% right.
+
+<a href="docs/img/t5_curves.png"><img src="docs/img/t5_curves.png" alt="Validation accuracy per epoch: normal training rises to 84.5 to 84.7%; adversarial training rises to 57 to 59% clean and about 31% under PGD-10"></a>
+
+On the validation photos, the final robust networks score 58.0% clean (57.3–58.7%) and 31.3%
+(30.7–31.6%) under the 10-step PGD used in training.
+
 ### The NumPy network and PyTorch agree
 
 - Every layer, the whole network, the gradient for the input pixels and three SGD steps match
@@ -234,6 +287,8 @@ uv run adv report 2                # FGSM against noise size (about 30 seconds)
 uv run adv report 3                # PGD, step sweep and targeted (about 10 minutes)
 uv run adv train mlp --seed 0      # the dense network (about 30 seconds)
 uv run adv report 4                # transfer between 6 networks (about 2 minutes)
+uv run adv train pgd --seed 0      # adversarial training (about 11 minutes)
+uv run adv report 5                # normal against robust networks (about 10 minutes)
 ```
 
 ```python
@@ -257,7 +312,7 @@ x_adv = attacks.pgd(p, X[:10], y[:10], 8 / 255, 2 / 255, 20, target=(y[:10] + 1)
 | `adv/attacks.py`, `adv/tattacks.py` | The attacks in NumPy, and the same in PyTorch for all 10,000 test photos |
 | `adv/mlp.py` | The dense network (transfer topic) in NumPy, same interface as `adv/net.py` |
 | `adv/torchnet.py` | The same network in PyTorch, with one-to-one weight conversion |
-| `adv/train.py` | Training on the GPU with on-device augmentation and resumable checkpoints |
+| `adv/train.py` | Training on the GPU (normal, dense, or on PGD-attacked photos) with on-device augmentation and resumable checkpoints |
 | `adv/report.py`, `adv/cli.py` | `adv report <topic>` and `adv train`: charts and the numbers behind them in `docs/` |
 | `site/cnn.js` | The forward pass, pixel gradient, FGSM and PGD in JavaScript for the live lab, tested against NumPy through Node |
 

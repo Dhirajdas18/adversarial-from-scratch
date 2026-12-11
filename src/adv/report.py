@@ -741,6 +741,17 @@ def _t5_grads_chart(normal, robust, X, y, fig_dir, n=6) -> None:
     plots.save(fig, fig_dir, "t5_grads", animate=False)
 
 
+def _t5_summary(r) -> dict:
+    """Comparisons quoted in the README, computed from the stored results."""
+    p, f = np.array(r["pgd"]["pgd"]["per_seed"]), np.array(r["pgd"]["fgsm"]["per_seed"])
+    return {"clean_cost_points": 100 * (r["normal"]["clean"]["mean"] - r["pgd"]["clean"]["mean"]),
+            "time_ratio": r["pgd"]["seconds_per_epoch_median"]["mean"]
+            / r["normal"]["seconds_per_epoch_median"]["mean"],
+            "cells": int(p.size), "cells_pgd_above_fgsm": int((p > f).sum()),
+            "largest_pgd_above_fgsm_points": float(100 * (p - f).max()),
+            "largest_fgsm_above_pgd_points": float(100 * (f - p).max())}
+
+
 def topic5(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
            models: Path = Path("models"), n_test=None, n_art=500, steps_sweep=STEP_SWEEP) -> dict:
     plots.style()
@@ -798,6 +809,7 @@ def topic5(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
                       for k in ("normal", "pgd")},
     })
     result["val_final"]["pgd"]["robust"] = _stats([h[-1]["val_robust"] for h in hist["pgd"]])
+    result["summary"] = _t5_summary(result)
     _t5_eps_chart(result, fig_dir, animate)
     _t5_curves_chart(hist, fig_dir)
     _t5_grads_chart(params["normal"][first], rb[first], X, y, fig_dir)

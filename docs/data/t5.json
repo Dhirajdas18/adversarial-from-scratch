@@ -283,5 +283,13 @@
     "max": 0.316
    }
   }
+ },
+ "summary": {
+  "clean_cost_points": 26.833333333333343,
+  "time_ratio": 6.439342677622041,
+  "cells": 18,
+  "cells_pgd_above_fgsm": 1,
+  "largest_pgd_above_fgsm_points": 0.009999999999998899,
+  "largest_fgsm_above_pgd_points": 6.570000000000001
  }
 }

@@ -127,3 +127,7 @@ def test_topic5_writes_outputs(tmp_path):
     assert s["all_passed"] == (s["pgd_le_fgsm_every_eps_and_seed"] and s["steps_never_help_ok"]
                                and s["acc_at_64_ok"])
     assert d["art_match"]["photos"] == 10 and "robust" in d["val_final"]["pgd"]
+    sm = d["summary"]
+    assert abs(sm["clean_cost_points"] - 100 * (d["normal"]["clean"]["mean"]
+                                                - d["pgd"]["clean"]["mean"])) < 1e-9
+    assert sm["cells"] == 12 and 0 <= sm["cells_pgd_above_fgsm"] <= 12
