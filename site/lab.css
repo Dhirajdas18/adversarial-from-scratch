@@ -69,7 +69,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .readout {
-  margin-top: 1.5rem;
+  margin: 0;
   max-width: 70ch;
   font-size: 1.125rem;
   min-height: 3.5em;
@@ -85,7 +85,14 @@ button:disabled { opacity: 0.45; cursor: default; }
 .photos button:hover:enabled { background: none; border-color: var(--muted); }
 .photos button[aria-pressed="true"] { border-color: var(--ink); }
 .photos canvas { border: 0; image-rendering: pixelated; aspect-ratio: 1; }
-#big { width: 12rem; aspect-ratio: 1; image-rendering: pixelated; }
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 8rem)); gap: 0.6rem; }
+.trio canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; }
+.trio figcaption { margin-top: 0.25rem; }
+.attack { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.attack label { color: var(--muted); }
+.attack output { color: var(--ink); font-weight: 600; margin-left: 0.3rem; }
+.attack input { width: 10rem; accent-color: var(--ink); }
+.top-title { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .top { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.4rem; max-width: 22rem; }
 .top li { display: grid; grid-template-columns: 6.5rem 1fr 3.2rem; align-items: center; gap: 0.6rem; }
 .top .bar { height: 0.7rem; background: var(--grid); }
@@ -102,7 +109,9 @@ button:disabled { opacity: 0.45; cursor: default; }
   /* result first and pinned, so a tap far down the grid still shows the answer */
   .panel { order: -1; position: sticky; top: 0; z-index: 1; background: var(--paper);
     grid-template-columns: 6rem 1fr; gap: 0.3rem 0.8rem; padding: 0.5rem 0; }
-  #big { width: 6rem; grid-row: span 2; }
-  .top { grid-column: 2; }
+  .panel { grid-template-columns: 1fr; }
+  .trio { grid-template-columns: repeat(3, minmax(0, 5.5rem)); }
+  .facts, .top-title { display: none; }
+  .readout { font-size: 0.95rem; min-height: 0; }
   .top li { grid-template-columns: 5.5rem 1fr 3rem; font-size: 0.9rem; }
 }

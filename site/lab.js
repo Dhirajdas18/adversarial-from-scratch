@@ -1,4 +1,4 @@
-import { decodeWeights, forward, softmax } from "./cnn.js";
+import { decodeWeights, fgsm, forward, softmax } from "./cnn.js";
 
 const CLASSES = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"];
 const $ = (id) => document.getElementById(id);
@@ -20,6 +20,12 @@ function draw(canvas, px) {
     img.data[4 * k + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
+}
+
+function drawNoise(canvas, before, after) {
+  const d = new Float32Array(3072);
+  for (let i = 0; i < 3072; i++) d[i] = Math.min(1, Math.max(0, 0.5 + 16 * (after[i] - before[i])));
+  draw(canvas, d);
 }
 
 function showTop(probs) {
@@ -52,12 +58,34 @@ async function main() {
     return b;
   });
   let current = -1;
+  const eps = $("eps");
+  const epsValue = () => Number(eps.value) / 255;
+  eps.addEventListener("input", () => { $("eps-out").textContent = `${eps.value}/255`; });
+  $("attack").addEventListener("click", attack);
+  function clearAttack() {
+    for (const id of ["noise", "attacked"]) $(id).getContext("2d").clearRect(0, 0, 32, 32);
+  }
+  function attack() {
+    const i = current, label = ph.label[i];
+    const adv = fgsm(params, photos[i], label, epsValue());
+    drawNoise($("noise"), photos[i], adv);
+    draw($("attacked"), adv);
+    const before = softmax(forward(params, photos[i]));
+    const best = showTop(softmax(forward(params, adv)));
+    const was = before.indexOf(Math.max(...before));
+    $("readout").textContent = best === label
+      ? `After the attack (ε = ${eps.value}/255) the network still says ${CLASSES[best]}: it held.`
+      : `After the attack (ε = ${eps.value}/255) the network says ${CLASSES[best]}` +
+        (was === label ? ` instead of ${CLASSES[label]}. ` : `. `) +
+        `No pixel moved by more than ${eps.value}/255.`;
+  }
   function pick(i) {
     if (current >= 0) buttons[current].setAttribute("aria-pressed", "false");
     current = i;
     buttons[i].setAttribute("aria-pressed", "true");
     $("big").setAttribute("aria-label", `Test photo ${ph.index[i]}, enlarged`);
     draw($("big"), photos[i]);
+    clearAttack();
     $("f-index").textContent = `#${ph.index[i]} of the 10,000 test photos`;
     $("f-true").textContent = CLASSES[ph.label[i]];
     const best = showTop(softmax(forward(params, photos[i])));
@@ -66,6 +94,7 @@ async function main() {
       : `The network says ${CLASSES[best]}, but it is a ${CLASSES[ph.label[i]]}.`;
   }
   pick(0);
+  $("attack").disabled = false;
 }
 
 main().catch((e) => { $("readout").textContent = `Could not load the network: ${e.message}`; });

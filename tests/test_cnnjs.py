@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from adv import net, site_data
+from adv import attacks, net, site_data
 
 CNN_JS = Path(__file__).parents[1] / "site" / "cnn.js"
 
@@ -40,3 +40,38 @@ def test_lab_photos_roundtrip():
     import base64
     back = np.frombuffer(base64.b64decode(d["b64"][0]), np.uint8).reshape(3, 32, 32)
     assert np.array_equal(back, np.rint(X[d["index"][0]] * 255))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_inputgradjs_and_fgsmjs_match_numpy(tmp_path):
+    p = net.init(1)
+    rng = np.random.default_rng(3)
+    X = rng.random((4, 3, 32, 32)).astype(np.float32)
+    y = rng.integers(0, 10, 4)
+    path = tmp_path / "case.json"
+    path.write_text(json.dumps({"w": site_data.weights_json(p), "y": y.tolist(),
+                                "X": [x.ravel().tolist() for x in X]}))
+    script = f"""
+import {{ readFileSync }} from "node:fs";
+import {{ decodeWeights, inputGrad, fgsm }} from {json.dumps(CNN_JS.as_uri())};
+const d = JSON.parse(readFileSync({json.dumps(str(path))}, "utf8"));
+const p = decodeWeights(d.w);
+console.log(JSON.stringify(d.X.map((x, i) => {{
+  const f = Float32Array.from(x);
+  return {{ g: Array.from(inputGrad(p, f, d.y[i])), a: Array.from(fgsm(p, f, d.y[i], 8 / 255)) }};
+}})));
+"""
+    res = subprocess.run(["node", "--input-type=module", "-"], input=script,
+                         capture_output=True, text=True, check=True)
+    out = json.loads(res.stdout)
+    p64 = {k: v.astype(np.float64) for k, v in p.items()}
+    for i, o in enumerate(out):
+        # NumPy's loss is a batch mean: one photo at a time gives the per-photo gradient
+        _, _, dx = net.loss_grads(p64, X[i:i + 1].astype(np.float64), y[i:i + 1])
+        g = np.array(o["g"]).reshape(dx.shape[1:])
+        assert np.abs(g - dx[0]).max() < 1e-4 * max(1.0, np.abs(dx).max())
+        big = np.abs(dx[0]) > 1e-6
+        assert np.array_equal(np.sign(g[big]), np.sign(dx[0][big]))
+        ours = attacks.fgsm(p64, X[i:i + 1].astype(np.float64), y[i:i + 1], 8 / 255)[0]
+        a = np.array(o["a"]).reshape(ours.shape)
+        assert (np.abs(a - ours) > 1e-5).sum() <= (~big).sum()  # differ only on ~0 gradients
