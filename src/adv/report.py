@@ -858,9 +858,14 @@ def _class_subset(y, per_class) -> np.ndarray:
     return np.sort(np.concatenate([np.flatnonzero(y == c)[:per_class] for c in range(10)]))
 
 
+def _file_tag(path: Path) -> str:
+    """Short hash of a model file, so cached attack results follow the weights."""
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:10]
+
+
 def _cached(path: Path, fn) -> np.ndarray:
-    # shortcut: keyed by file name only (kind, seed, ε, photos), not by model contents;
-    # delete runs/t6_cache after retraining a network.
     if path.exists():
         return np.load(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -937,9 +942,10 @@ def topic6(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
     result = {"eps": list(EPS), "test_photos": len(X), "subset_photos": len(sub),
               "autoattack": {"version": "standard", "commit": AA_COMMIT, "seed": 0},
               "pgd_steps": PGD_STEPS, "alpha": "eps/4"}
-    params, masks = {}, {}
+    params, masks, tags = {}, {}, {}
     for kind in ("normal", "pgd"):
         params[kind] = {s: torchnet.load_npz(models / f"{kind}_s{s}.npz") for s in seeds}
+        tags[kind] = {s: f"{kind}_s{s}_{_file_tag(models / f'{kind}_s{s}.npz')}" for s in seeds}
         at8 = {k: [] for k in ("fgsm", "pgd", "autoattack", "all_three")}
         sw = {k: [] for k in ("fgsm", "pgd", "autoattack", "all_three")}
         clean_sub = []
@@ -947,13 +953,13 @@ def topic6(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
             p = params[kind][s]
             fg = [right(p, _fgsm_all(p, X, y, e)) for e in EPS]
             pg = [right(p, _pgd_all(p, X, y, e, PGD_STEPS, e / 4, s)) for e in EPS]
-            a8 = aa(f"{kind}_s{s}_full", p, X, y, EPS_HEAD)
+            a8 = aa(f"{tags[kind][s]}_full", p, X, y, EPS_HEAD)
             both = fg[i8] & pg[i8] & a8
             masks[(kind, s)] = {"fgsm": fg[i8], "pgd": pg[i8], "aa": a8, "all": both}
             for k, m in (("fgsm", fg[i8]), ("pgd", pg[i8]), ("autoattack", a8),
                          ("all_three", both)):
                 at8[k].append(float(m.mean()))
-            a_sub = [pg[0][sub] if e == 0 else aa(f"{kind}_s{s}_sub", p, X[sub], y[sub], e)
+            a_sub = [pg[0][sub] if e == 0 else aa(f"{tags[kind][s]}_sub", p, X[sub], y[sub], e)
                      for e in EPS]
             clean_sub.append(float(pg[0][sub].mean()))
             sw["fgsm"].append([float(f[sub].mean()) for f in fg])
@@ -968,21 +974,23 @@ def topic6(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
                                 for k, v in sw.items()}}}
     first = seeds[0]
     rb, nm = params["pgd"][first], params["normal"][first]
-    sq = aa(f"pgd_s{first}_square", rb, X[sub], y[sub], EPS_HEAD, attacks=["square"])
-    aa_sub8 = aa(f"pgd_s{first}_sub", rb, X[sub], y[sub], EPS_HEAD)
+    sq = aa(f"{tags['pgd'][first]}_square", rb, X[sub], y[sub], EPS_HEAD, attacks=["square"])
+    aa_sub8 = aa(f"{tags['pgd'][first]}_sub", rb, X[sub], y[sub], EPS_HEAD)
     transfer = right(rb, _pgd_all(nm, X, y, EPS_HEAD, PGD_STEPS, EPS_HEAD / 4, first))
     h = result["pgd"]["at_8"]
     checks = {
         "autoattack_le_pgd": all(a <= g for a, g in zip(h["autoattack"], h["pgd"], strict=True)),
         "square_acc_subset": float(sq.mean()), "autoattack_acc_subset": float(aa_sub8.mean()),
         "transfer_acc": float(transfer.mean()),
+        # added after the run (review): Square against gradient-only PGD-20 on the same photos
+        "pgd_acc_subset": float(masks[("pgd", first)]["pgd"][sub].mean()),
         "white_box_all_three_acc": h["all_three"][0]}
     checks["square_not_stronger"] = checks["square_acc_subset"] >= checks["autoattack_acc_subset"]
     checks["transfer_weaker"] = checks["transfer_acc"] >= checks["white_box_all_three_acc"]
     checks["all_passed"] = (checks["autoattack_le_pgd"] and checks["square_not_stronger"]
                             and checks["transfer_weaker"])
     gpu = masks[("pgd", first)]["aa"][:n_key]
-    cpu = aa(f"pgd_s{first}_cpu", rb, X[:n_key], y[:n_key], EPS_HEAD, device="cpu")
+    cpu = aa(f"{tags['pgd'][first]}_cpu", rb, X[:n_key], y[:n_key], EPS_HEAD, device="cpu")
     result["cpu_vs_gpu"] = {"photos": n_key, "same_outcome": int((gpu == cpu).sum()),
                             "gpu_acc": float(gpu.mean()), "cpu_acc": float(cpu.mean()),
                             "within_1_point": bool(abs(gpu.mean() - cpu.mean()) <= 0.01)}

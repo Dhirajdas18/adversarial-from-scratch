@@ -10,8 +10,8 @@ the network, running in your browser, change its mind under noise you cannot see
 the network trained on attacked photos and see how much harder it is to fool.
 
 **Result:** at 8/255, the normal network is right on 0% of attacked test photos. The adversarially
-trained one is right on 28.6% under the strongest standard attack (AutoAttack), down from 84.1%
-to 57.3% on clean photos.
+trained one is right on 28.6% under the strongest standard attack (AutoAttack). The price is clean
+accuracy: 57.3% instead of 84.1%.
 
 ## Features
 
@@ -286,7 +286,8 @@ gradients). Here a photo counts as robust only if it survives **FGSM, PGD and Au
 - **Robust accuracy at 8/255 is 28.6%** (28.4–28.9% across seeds) on all 10,000 test photos,
   4.3 to 4.8 points below PGD alone (33.2%). AutoAttack fooled 408 to 462 photos per network that
   both FGSM and PGD had missed, and every photo FGSM or PGD fooled, AutoAttack fooled too.
-- **The normal networks stay at 0%** under every attack at 8/255.
+- **The normal networks stay at 0%** at 8/255 under PGD, AutoAttack and all three together (FGSM
+  alone leaves 2.0–2.5%).
 - **Our PGD was not enough on its own.** Topic 5's 33.0% overstated robustness by about 4
   points; this is why the number to quote is the per-photo minimum over a strong, independent
   attack suite.
@@ -297,21 +298,27 @@ gradients). Here a photo counts as robust only if it survives **FGSM, PGD and Au
 |---|---|---|---|---|---|---|
 | normal training, all three | 82.6% | 28.9% | 2.5% | 0.00% | 0.00% | 0.00% |
 | adversarial training, PGD-20 alone | 57.7% | 54.6% | 51.2% | 45.3% | 33.2% | 12.7% |
-| adversarial training, all three | 57.7% | 53.5% | 49.8% | 42.7% | **28.9%** | 8.5% |
+| adversarial training, all three | 57.7% | 53.5% | 49.8% | 42.7% | 28.9% | 8.5% |
 
 Across noise sizes AutoAttack is run on a fixed subset chosen before any run: the first 100 test
 photos of each class (1,000); FGSM and PGD on the same photos. Mean of three networks of each
 kind.
 
-**Checks that the robust networks do not just hide their gradients** (all passed):
+**Checks that the robust networks do not just hide their gradients** (the three fixed for this
+topic all passed):
 
 - **AutoAttack is at least as strong as PGD** on every network (28.4–28.9% against 33.1–33.2%).
-- **A gradient-free attack is weaker:** Square alone (5,000 queries, no gradients) leaves 33.2%
-  of the 1,000 photos right, against 29.0% for full AutoAttack on robust seed 0. If the gradients
-  were broken, an attack that ignores them would do better.
-- **Transfer is weaker than attacking directly:** PGD noise made on the normal network leaves
-  56.5% of photos right on the robust one, against 28.9% when attacked directly.
-- **Topic 5's checks:** more PGD steps never help; a 64/255 noise leaves 0.02%.
+- **A gradient-free attack is weaker:** on robust seed 0 and the 1,000 photos, Square alone
+  (5,000 queries, no gradients) leaves 33.2% right, against 29.0% for full AutoAttack. This check
+  was fixed in advance but is weak: AutoAttack ends with the same Square attack, so it can hardly
+  fail. The telling comparison, added after the run: PGD-20, which uses only gradients, leaves
+  32.7% on the same photos, so Square is not stronger than a plain gradient attack, but only
+  just. Broken gradients would make Square clearly stronger.
+- **Transfer is weaker than attacking directly:** PGD noise made on normal seed 0 leaves 56.5% of
+  all 10,000 photos right on robust seed 0, against 28.9% when that network is attacked directly.
+- **Topic 5's checks:** more PGD steps never raised accuracy by more than 0.1 point; a 64/255
+  noise leaves 0.02%; PGD at least as strong as FGSM failed by one photo in one of 18 settings,
+  which the per-photo minimum covers.
 - **Same answer on CPU and GPU:** AutoAttack on 500 photos gives the same outcome for all 500
   (27.2% either way).
 

@@ -380,6 +380,7 @@
   "square_acc_subset": 0.332,
   "autoattack_acc_subset": 0.29,
   "transfer_acc": 0.5654,
+  "pgd_acc_subset": 0.327,
   "white_box_all_three_acc": 0.289,
   "square_not_stronger": true,
   "transfer_weaker": true,

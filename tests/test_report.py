@@ -181,5 +181,15 @@ def test_topic6_writes_outputs(tmp_path, monkeypatch):
     c = d["checks"]
     assert c["all_passed"] == (c["autoattack_le_pgd"] and c["square_not_stronger"]
                                and c["transfer_weaker"])
+    assert 0 <= c["pgd_acc_subset"] <= 1  # Square against gradient-only PGD, same photos
     assert d["cpu_vs_gpu"]["photos"] == 10
     assert len(d["summary"]["only_autoattack_photos_8"]) == 2
+
+
+def test_autoattack_cache_key_follows_the_model_file(tmp_path):
+    from adv.report import _file_tag
+
+    a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+    a.write_bytes(b"one")
+    b.write_bytes(b"two")
+    assert _file_tag(a) != _file_tag(b) and _file_tag(a) == _file_tag(a)
