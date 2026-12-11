@@ -82,3 +82,45 @@ def test_cli_accepts_every_training_kind():
         assert t.call_args.args[0] == kind
     with mock.patch("sys.argv", ["adv", "train", "nope"]), pytest.raises(SystemExit):
         cli.main()
+
+
+def test_adversarial_training_step_equals_numpy():
+    """Three PGD-training steps in PyTorch (float64) equal the same steps built from the NumPy
+    pieces: attacks.pgd with the same random start, net.loss_grads on the attacked batch, and
+    net.sgd_step."""
+    import torch
+
+    from adv import attacks, net
+
+    rng = np.random.default_rng(0)
+    p = net.init(0, np.float64)
+    model = torchnet.from_numpy(p)
+    opt = torchnet.sgd(model, 0.05)
+    gen, gen_np = torch.Generator().manual_seed(3), torch.Generator().manual_seed(3)
+    state = None
+    a = train.ADV
+    for _ in range(3):
+        x = rng.random((4, 3, 32, 32))
+        y = rng.integers(0, 10, 4)
+        train._step(model, opt, torch.tensor(x), torch.tensor(y), "pgd", gen)
+        d0 = ((torch.rand(x.shape, generator=gen_np) * 2 - 1) * a["eps"]).double().numpy()
+        xa = attacks.pgd(p, x, y, a["eps"], a["alpha"], a["steps"], delta0=d0)
+        _, g, _ = net.loss_grads(p, xa, y)
+        p, state = net.sgd_step(p, g, state, 0.05)
+    q = torchnet.to_numpy(model)
+    assert all(np.allclose(p[k], q[k], atol=1e-10, rtol=0) for k in p)
+
+
+@needs_data
+def test_pgd_training_records_robust_accuracy_and_resumes(tmp_path):
+    kw = {**KW, "kind": "pgd"}
+    a, b = tmp_path / "a", tmp_path / "b"
+    train.train(out=a / "runs", models=a / "models", stop_after=1, **kw)
+    r = train.train(out=a / "runs", models=a / "models", **kw)
+    train.train(out=b / "runs", models=b / "models", **kw)
+    assert all(0 <= h["val_robust"] <= h["val_acc"] + 1e-9 for h in r["history"])
+    pa = torchnet.load_npz(a / "models" / "pgd_s0.npz")
+    pb = torchnet.load_npz(b / "models" / "pgd_s0.npz")
+    assert all(np.array_equal(pa[k], pb[k]) for k in pa)
+    meta = json.loads((a / "models" / "pgd_s0.json").read_text())
+    assert meta["adv"] == train.ADV
