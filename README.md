@@ -5,12 +5,13 @@ convolutional network for CIFAR-10 photos from first principles in NumPy, attack
 at most 8/255 per pixel, and trains it to resist. Every gradient is checked against PyTorch.
 
 **Live lab:** [dhirajdas18.github.io/adversarial-from-scratch](https://dhirajdas18.github.io/adversarial-from-scratch/):
-pick one of 100 test photos and see what the network, running in your browser, thinks it is.
+pick one of 100 test photos, press Attack, and watch the network, running in your browser, change its
+mind under noise you cannot see.
 
 ## Features
 
 - [x] A CNN from scratch: convolution, ReLU, max-pool, softmax, backpropagation to weights and pixels; same gradients as PyTorch to 1e-10
-- [ ] FGSM: one step along the sign of the gradient
+- [x] FGSM: one step along the sign of the gradient; same noise as IBM's Adversarial Robustness Toolbox
 - [ ] PGD: many small steps inside the noise budget, untargeted and targeted
 - [ ] Transfer: noise made on one network tried on another
 - [ ] Adversarial training: training on attacked photos
@@ -53,6 +54,53 @@ All settings were fixed before the first run.
 
 <a href="docs/img/t1_examples.png"><img src="docs/img/t1_examples.png" alt="The first 20 test photos with the network's guess and confidence; 19 right, one frog guessed as bird at 33%"></a>
 
+### FGSM: one step of invisible noise
+
+The Fast Gradient Sign Method (Goodfellow et al., 2015) computes, for one photo, how the loss
+changes with each pixel, then moves every pixel by ε in the direction that raises the loss:
+`x + ε · sign(gradient)`, kept within [0, 1]. ε = 8/255 is the standard budget for CIFAR-10: no
+pixel changes by more than 8 of its 255 levels.
+
+<a href="docs/img/t2_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t2_eps.png"><img src="docs/img/t2_eps.gif" alt="Test accuracy against noise size: FGSM falls from 84.1% to 40.7% at 1/255 and 2.2% at 8/255; random plus-or-minus-epsilon noise stays at 82.6% at 4/255 and 74.6% at 8/255"></picture></a>
+
+| ε (in 255ths) | 0 | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|---|
+| FGSM | 84.1% | 40.7% | 17.0% | 4.2% | **2.2%** | 3.2% |
+| random ±ε noise | 84.1% | 84.0% | 83.9% | 82.6% | 74.6% | 50.6% |
+
+Accuracy on all 10,000 test photos, mean of the three networks from above.
+
+- **At 8/255 one step drops accuracy from 84.1% to 2.2%** (2.0–2.5% across the three networks).
+  Of the photos a network had right, 97.0–97.6% become wrong, and the wrong answer comes with
+  85% confidence on average.
+- **The direction does the damage, not the size.** Noise of exactly the same size with random
+  signs leaves 74.6% (73.9–76.0%). Even 1/255, the smallest change an 8-bit image can hold, takes
+  FGSM to 40.7%.
+- **More noise is not always worse for one step.** At 16/255 FGSM does slightly less harm (3.2%)
+  than at 8/255. A single large step overshoots the place where the loss is highest; many small
+  steps (PGD, next) fix that.
+
+<a href="docs/img/t2_examples.png"><img src="docs/img/t2_examples.png" alt="Six test photos before and after FGSM at 8/255: cat becomes dog 100%, two ships become automobile, airplane becomes ship, two frogs become deer and cat; the attacked photos look the same as the originals"></a>
+
+The noise (middle row, magnified 16 times so it shows) looks like static. Added at its real size,
+the photos look unchanged; every one of the six is now wrong.
+
+**Why it works: the network is close to linear in its pixels.** To first order, a step of ε along
+the sign of the gradient raises the loss by ε × (sum of |gradient| over all 3,072 pixel values).
+Many tiny per-pixel nudges add up across thousands of inputs.
+
+<a href="docs/img/t2_linear.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t2_linear.png"><img src="docs/img/t2_linear.gif" alt="Mean loss increase against noise size on 1,000 test photos: the actual increase is 2.0, 4.3, 7.5, 9.2 and 9.1 while the straight-line prediction is 1.2, 2.5, 5.0, 9.9 and 19.9"></picture></a>
+
+On 1,000 test photos the actual loss rise tracks the straight-line prediction up to 8/255 (and
+beats it below 4/255, because the log loss curves upward as the wrong class takes over), then
+levels off once the photos are already misclassified.
+
+**Checked against a standard library.** On 500 test photos the PyTorch FGSM gives the same noise as
+IBM's Adversarial Robustness Toolbox (`FastGradientMethod`, L∞, ε = 8/255) on 470 photos exactly.
+On the other 30, 233 of 1,536,000 pixel values differ; at every one the gradient is below 9e-8
+(the typical size is 8e-3), so its sign is float32 rounding noise in either library. The NumPy FGSM
+equals the PyTorch FGSM exactly in float64 (tests).
+
 ### The NumPy network and PyTorch agree
 
 - Every layer, the whole network, the gradient for the input pixels and three SGD steps match
@@ -70,15 +118,17 @@ uv sync
 ADV_DOWNLOAD=1 uv run pytest -q    # first run fetches CIFAR-10 (pinned by SHA-256)
 uv run adv train normal --seed 0   # about 2 minutes on an Apple-silicon GPU; resumes if stopped
 uv run adv report 1                # rebuilds docs/img and docs/data for topic 1
+uv run adv report 2                # FGSM against noise size (about 30 seconds)
 ```
 
 ```python
-from adv import data, net, torchnet
+from adv import attacks, data, net, torchnet
 
 X, y = data.load(train=False)               # 10,000 test photos, (N, 3, 32, 32) in [0, 1]
 p = torchnet.load_npz("models/normal_s0.npz")
 net.predict(p, X[:10])                      # NumPy forward pass
 loss, grads, dx = net.loss_grads(p, X[:10], y[:10])   # dx: gradient for every pixel
+x_adv = attacks.fgsm(p, X[:10], y[:10], 8 / 255)        # one FGSM step
 ```
 
 ## Design
@@ -88,10 +138,11 @@ loss, grads, dx = net.loss_grads(p, X[:10], y[:10])   # dx: gradient for every p
 | `adv/data.py` | Loads CIFAR-10 (the Hugging Face copy, pinned by SHA-256; same photos and labels as the official files, in the same order) and the fixed 45,000 / 5,000 split |
 | `adv/layers.py` | Convolution, ReLU, max-pool, dense and softmax log loss, forward and backward, in NumPy |
 | `adv/net.py` | The network in NumPy: forward, gradients for weights and pixels, PyTorch's SGD step |
+| `adv/attacks.py`, `adv/tattacks.py` | The attacks in NumPy, and the same in PyTorch for all 10,000 test photos |
 | `adv/torchnet.py` | The same network in PyTorch, with one-to-one weight conversion |
 | `adv/train.py` | Training on the GPU with on-device augmentation and resumable checkpoints |
 | `adv/report.py`, `adv/cli.py` | `adv report <topic>` and `adv train`: charts and the numbers behind them in `docs/` |
-| `site/cnn.js` | The forward pass in JavaScript for the live lab, tested against NumPy through Node |
+| `site/cnn.js` | The forward pass, pixel gradient and FGSM in JavaScript for the live lab, tested against NumPy through Node |
 
 - **NumPy builds everything first.** PyTorch trains at full size only after the NumPy version of
   each piece is shown to compute the same thing.
