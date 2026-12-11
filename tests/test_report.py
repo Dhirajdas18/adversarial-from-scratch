@@ -123,11 +123,16 @@ def test_topic5_writes_outputs(tmp_path):
         worst = [min(f[i8], g[i8]) for f, g in pairs]
         w = k["robust_8_min_over_attacks"]
         assert (w["min"], w["max"]) == (min(worst), max(worst))
+        # per photo: right only if every attack leaves it right, so never above either attack
+        pp = k["robust_8_per_photo"]["per_seed"]
+        assert all(p <= v + 1e-12 for p, v in zip(pp, worst, strict=True))
     s = d["sanity"]
     assert s["all_passed"] == (s["pgd_le_fgsm_every_eps_and_seed"] and s["steps_never_help_ok"]
                                and s["acc_at_64_ok"])
     assert d["art_match"]["photos"] == 10 and "robust" in d["val_final"]["pgd"]
     sm = d["summary"]
+    assert len(d["pgd"]["train_minutes"]["per_seed"]) == 2
+    assert len(sm["fgsm_only_photos_8"]) == 2 and min(sm["fgsm_only_photos_8"]) >= 0
     assert abs(sm["clean_cost_points"] - 100 * (d["normal"]["clean"]["mean"]
                                                 - d["pgd"]["clean"]["mean"])) < 1e-9
     assert sm["cells"] == 12 and 0 <= sm["cells_pgd_above_fgsm"] <= 12

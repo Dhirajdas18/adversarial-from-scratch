@@ -93,10 +93,30 @@
    "min": 0.0,
    "max": 0.0
   },
+  "robust_8_per_photo": {
+   "per_seed": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "mean": 0.0,
+   "min": 0.0,
+   "max": 0.0
+  },
   "seconds_per_epoch_median": {
    "mean": 3.448333333333333,
    "min": 3.44,
    "max": 3.465
+  },
+  "train_minutes": {
+   "per_seed": [
+    1.7618333333333334,
+    1.742,
+    1.7343333333333333
+   ],
+   "mean": 1.7460555555555555,
+   "min": 1.7343333333333333,
+   "max": 1.7618333333333334
   }
  },
  "pgd": {
@@ -182,10 +202,30 @@
    "min": 0.3309,
    "max": 0.3321
   },
+  "robust_8_per_photo": {
+   "per_seed": [
+    0.3298,
+    0.3289,
+    0.3301
+   ],
+   "mean": 0.32960000000000006,
+   "min": 0.3289,
+   "max": 0.3301
+  },
   "seconds_per_epoch_median": {
    "mean": 22.205000000000002,
    "min": 22.025,
    "max": 22.38
+  },
+  "train_minutes": {
+   "per_seed": [
+    11.177,
+    16.2315,
+    11.046
+   ],
+   "mean": 12.818166666666665,
+   "min": 11.046,
+   "max": 16.2315
   }
  },
  "steps": {
@@ -290,6 +330,11 @@
   "cells": 18,
   "cells_pgd_above_fgsm": 1,
   "largest_pgd_above_fgsm_points": 0.009999999999998899,
-  "largest_fgsm_above_pgd_points": 6.570000000000001
+  "largest_fgsm_above_pgd_points": 6.570000000000001,
+  "fgsm_only_photos_8": [
+   23,
+   20,
+   15
+  ]
  }
 }

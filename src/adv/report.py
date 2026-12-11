@@ -749,7 +749,11 @@ def _t5_summary(r) -> dict:
             / r["normal"]["seconds_per_epoch_median"]["mean"],
             "cells": int(p.size), "cells_pgd_above_fgsm": int((p > f).sum()),
             "largest_pgd_above_fgsm_points": float(100 * (p - f).max()),
-            "largest_fgsm_above_pgd_points": float(100 * (f - p).max())}
+            "largest_fgsm_above_pgd_points": float(100 * (f - p).max()),
+            # photos PGD leaves right but FGSM fools, at 8/255: PGD-right minus right-under-both
+            "fgsm_only_photos_8": [round((row[EPS.index(EPS_HEAD)] - both) * r["test_photos"])
+                                   for row, both in zip(p, r["pgd"]["robust_8_per_photo"]
+                                                        ["per_seed"], strict=True)]}
 
 
 def topic5(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
@@ -767,18 +771,29 @@ def topic5(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
         params[kind] = {s: torchnet.load_npz(models / f"{kind}_s{s}.npz") for s in seeds}
         hist[kind] = [json.loads((models / f"{kind}_s{s}.json").read_text())["history"]
                       for s in seeds]
-        fg = [[acc(params[kind][s], _fgsm_all(params[kind][s], X, y, e)) for e in EPS]
-              for s in seeds]
-        pg = [[acc(params[kind][s], _pgd_all(params[kind][s], X, y, e, PGD_STEPS, e / 4, s))
-               for e in EPS] for s in seeds]
+        fg, pg, per_photo = [], [], []
+        for s in seeds:
+            p, frow, prow = params[kind][s], [], []
+            for e in EPS:
+                right_f = _predict_all(p, _fgsm_all(p, X, y, e)).argmax(1) == y
+                right_p = _predict_all(p, _pgd_all(p, X, y, e, PGD_STEPS, e / 4, s)).argmax(1) == y
+                frow.append(float(right_f.mean()))
+                prow.append(float(right_p.mean()))
+                if e == EPS_HEAD:  # right only if it survives every attack run
+                    per_photo.append(float((right_f & right_p).mean()))
+            fg.append(frow)
+            pg.append(prow)
         i8 = EPS.index(EPS_HEAD)
         worst = [min(f[i8], p[i8]) for f, p in zip(fg, pg, strict=True)]
         secs = [float(np.median([r["seconds"] for r in h])) for h in hist[kind]]
+        minutes = [sum(r["seconds"] for r in h) / 60 for h in hist[kind]]
         result[kind] = {"fgsm": {"per_seed": fg, "mean": np.mean(fg, 0).tolist()},
                         "pgd": {"per_seed": pg, "mean": np.mean(pg, 0).tolist()},
                         "clean": _stats([r[0] for r in pg]),
                         "robust_8_min_over_attacks": _stats(worst),
-                        "seconds_per_epoch_median": _stats(secs)}
+                        "robust_8_per_photo": {"per_seed": per_photo, **_stats(per_photo)},
+                        "seconds_per_epoch_median": _stats(secs),
+                        "train_minutes": {"per_seed": minutes, **_stats(minutes)}}
     rb = params["pgd"]
     sw = np.array([[acc(rb[s], _pgd_all(rb[s], X, y, EPS_HEAD, k, EPS_HEAD / 4, s))
                     for k in steps_sweep] for s in seeds])

@@ -227,25 +227,29 @@ from the NumPy pieces (attack, gradients, SGD) in float64 (tests).
 | ε (in 255ths) | 0 | 1 | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|---|
 | normal training, PGD | 84.1% | 31.4% | 4.9% | 0.02% | 0.00% | 0.00% |
-| adversarial training, PGD | 57.3% | 54.0% | 50.9% | 44.9% | **33.2%** | 13.4% |
+| adversarial training, PGD | 57.3% | 54.0% | 50.9% | 44.9% | 33.2% | 13.4% |
 | adversarial training, FGSM | 57.3% | 54.1% | 51.0% | 45.3% | 35.0% | 19.9% |
 
 Accuracy on all 10,000 test photos, mean of three networks of each kind; PGD-20 with step ε/4.
 
-- **Robust accuracy at 8/255 goes from 0% to 33.2%** (33.1–33.2% across seeds; the worst of FGSM
-  and PGD for every network). AutoAttack, a stronger independent attack, is next; it can only
+- **Robust accuracy at 8/255 goes from 0% to 33.0%** (32.9–33.0% across seeds), counting a
+  photo as right only if it survives both FGSM and PGD. PGD alone leaves 33.2%: FGSM fools 15 to
+  23 photos per network that PGD misses. AutoAttack, a stronger independent attack, is next; it can only
   lower this number.
 - **It costs 26.8 points of clean accuracy**: 57.3% (56.7–58.1%) against 84.1%. A robust
   network is a less accurate one, at least at this size.
-- **It costs 6.4 times the training time**: 22.2 s an epoch against 3.4 s, because every batch
-  is attacked with 10 gradient steps first (about 11 minutes a network on an Apple-silicon GPU).
+- **It costs at least 6.4 times the training time**: 22.2 s an epoch against 3.4 s, because
+  every batch is attacked with 10 gradient steps first (the normal network's 3.4 s also includes
+  a pass over the validation photos, so the true ratio is a little higher). Each robust network
+  took 11 to 16 minutes of training on an Apple-silicon GPU.
 
-<a href="docs/img/t5_grads.png"><img src="docs/img/t5_grads.png" alt="Six test photos with the pixel gradients of the normal and the adversarially trained network: the normal network's gradients look like coloured static, the robust network's follow the outlines of the cat, the ships, the airplane and the frogs"></a>
+<a href="docs/img/t5_grads.png"><img src="docs/img/t5_grads.png" alt="Six test photos with the pixel gradients of the normal and the adversarially trained network: the normal network's gradients look like coloured static, the robust network's mostly follow edges and shapes in the photo"></a>
 
 **The robust network looks at the picture.** The pixel gradient says which way each pixel would
 have to move to hurt the network. For the normal network it looks like static: tiny changes
-anywhere matter. For the robust network it traces the cat, the boats, the plane and the frogs:
-to fool it, the noise has to change the object.
+anywhere matter. For the robust network it mostly follows edges and shapes in the photo, such as
+the cat and the frogs (for the airplane, the strongest part is the banner text above it): to fool
+it, the noise has to change what the photo shows.
 
 **Checks** (all on the robust networks):
 
@@ -255,8 +259,8 @@ to fool it, the noise has to change the object.
 - **PGD at least as strong as FGSM: failed by one photo.** In 1 of the 18 settings (seed 0,
   ε = 1/255) PGD left 0.01 points more photos right than FGSM; in every other setting PGD was
   as strong or stronger, by up to 6.6 points at 16/255. The rule was fixed before the run, so it
-  is reported as failed. This is one reason robust accuracy is always taken as the worst over all
-  attacks.
+  is reported as failed. This is one reason a photo counts as robust only if it survives every
+  attack.
 - **Against a standard library:** on 500 test photos, IBM's Adversarial Robustness Toolbox's PGD
   (no random start, 20 steps) and ours give the same noise on 499 and the same guess on all 500,
   and both leave 31.8% right.
@@ -287,7 +291,7 @@ uv run adv report 2                # FGSM against noise size (about 30 seconds)
 uv run adv report 3                # PGD, step sweep and targeted (about 10 minutes)
 uv run adv train mlp --seed 0      # the dense network (about 30 seconds)
 uv run adv report 4                # transfer between 6 networks (about 2 minutes)
-uv run adv train pgd --seed 0      # adversarial training (about 11 minutes)
+uv run adv train pgd --seed 0      # adversarial training (11 to 16 minutes)
 uv run adv report 5                # normal against robust networks (about 10 minutes)
 ```
 

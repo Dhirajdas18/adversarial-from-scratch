@@ -85,3 +85,9 @@ def test_lab_offers_the_robust_network():
     build = (SITE.parent / "scripts" / "build_site.py").read_text()
     assert '<select id="net"' in html and '<label for="net"' in html
     assert "data/pgd_s0.json" in js and '"pgd"' in build
+
+
+def test_lab_starts_on_the_network_the_menu_shows():
+    # browsers can restore a <select> on reload: the network must follow the menu, not a default
+    js = (SITE / "lab.js").read_text()
+    assert 'let params = nets[$("net").value]' in js

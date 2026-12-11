@@ -44,7 +44,7 @@ async function main() {
     fetch("data/lab_photos.json").then((r) => r.json()),
   ]);
   const nets = { normal: decodeWeights(w), pgd: decodeWeights(wr) };
-  let params = nets.normal;
+  let params = nets[$("net").value]; // a reload can restore the menu: follow it
   const photos = ph.b64.map(toPhoto);
   const grid = $("photos");
   const buttons = photos.map((px, i) => {
