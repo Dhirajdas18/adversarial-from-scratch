@@ -75,3 +75,34 @@ console.log(JSON.stringify(d.X.map((x, i) => {{
         ours = attacks.fgsm(p64, X[i:i + 1].astype(np.float64), y[i:i + 1], 8 / 255)[0]
         a = np.array(o["a"]).reshape(ours.shape)
         assert (np.abs(a - ours) > 1e-5).sum() <= (~big).sum()  # differ only on ~0 gradients
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_pgdjs_matches_numpy(tmp_path):
+    p = net.init(2)
+    rng = np.random.default_rng(4)
+    X = rng.random((3, 3, 32, 32)).astype(np.float32)
+    y = rng.integers(0, 10, 3)
+    t = (y + 2) % 10
+    path = tmp_path / "case.json"
+    path.write_text(json.dumps({"w": site_data.weights_json(p), "y": y.tolist(), "t": t.tolist(),
+                                "X": [x.ravel().tolist() for x in X]}))
+    script = f"""
+import {{ readFileSync }} from "node:fs";
+import {{ decodeWeights, pgd }} from {json.dumps(CNN_JS.as_uri())};
+const d = JSON.parse(readFileSync({json.dumps(str(path))}, "utf8"));
+const p = decodeWeights(d.w);
+console.log(JSON.stringify(d.X.map((x, i) => [null, d.t[i]].map(
+  (tg) => Array.from(pgd(p, Float32Array.from(x), d.y[i], 8 / 255, 2 / 255, 3, tg))))));
+"""
+    res = subprocess.run(["node", "--input-type=module", "-"], input=script,
+                         capture_output=True, text=True, check=True)
+    p64 = {k: v.astype(np.float64) for k, v in p.items()}
+    for i, pair in enumerate(json.loads(res.stdout)):
+        for target, js in zip((None, t[i:i + 1]), pair, strict=True):
+            ours = attacks.pgd(p64, X[i:i + 1].astype(np.float64), y[i:i + 1], 8 / 255, 2 / 255, 3,
+                               target=target)[0]
+            a = np.array(js).reshape(ours.shape)
+            # a float32 sign flip at a ~0 gradient moves one value by one step: allow a few
+            assert (np.abs(a - ours) > 1e-5).mean() < 1e-3
+            assert np.abs(a - ours).max() <= 2 * 2 / 255 + 1e-6

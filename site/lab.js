@@ -1,5 +1,5 @@
-import { decodeWeights, fgsm, forward, softmax } from "./cnn.js";
-import { attackMessage } from "./readout.js";
+import { decodeWeights, forward, pgd, softmax } from "./cnn.js";
+import { attackMessage, targetMessage } from "./readout.js";
 
 const CLASSES = ["airplane", "automobile", "bird", "cat", "deer", "dog", "frog", "horse", "ship", "truck"];
 const $ = (id) => document.getElementById(id);
@@ -61,28 +61,51 @@ async function main() {
   let current = -1;
   const eps = $("eps");
   const epsValue = () => Number(eps.value) / 255;
-  let shown = false; // an attack is on screen: the slider re-runs it so pictures match the label
+  let shown = null; // the method on screen ("FGSM"/"PGD"): slider and aim re-run it to match
   const showEps = () => {
     $("eps-out").textContent = `${eps.value}/255`;
     eps.setAttribute("aria-valuetext", `${eps.value}/255`);
   };
   showEps();
-  eps.addEventListener("input", () => { showEps(); if (shown) attack(); });
-  $("attack").addEventListener("click", attack);
+  const aim = $("aim");
+  CLASSES.forEach((c, k) => aim.add(new Option(c, String(k))));
+  eps.addEventListener("input", showEps);
+  // re-run on release, not on every tick: PGD takes about a second
+  eps.addEventListener("change", () => { if (shown) attack(shown); });
+  aim.addEventListener("change", () => { if (shown) attack(shown); });
+  $("fgsm").addEventListener("click", () => attack("FGSM"));
+  $("pgd").addEventListener("click", () => attack("PGD"));
   function clearAttack() {
     for (const id of ["noise", "attacked"]) $(id).getContext("2d").clearRect(0, 0, 32, 32);
-    shown = false;
+    shown = null;
   }
-  function attack() {
-    const i = current, label = ph.label[i];
-    const adv = fgsm(params, photos[i], label, epsValue());
+  // the random start for PGD is fixed per photo, so the same settings always give the same result
+  function start(i, e) {
+    let s = ph.index[i] + 1;
+    const out = new Float32Array(3072);
+    for (let k = 0; k < 3072; k++) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      out[k] = (s / 2 ** 32 * 2 - 1) * e;
+    }
+    return out;
+  }
+  function attack(method) {
+    const i = current, label = ph.label[i], e = epsValue();
+    const target = aim.value === "" ? null : Number(aim.value);
+    // FGSM = one full step from the photo itself; PGD = 20 steps of e/4 from a random start
+    const adv = method === "FGSM"
+      ? pgd(params, photos[i], label, e, e, 1, target)
+      : pgd(params, photos[i], label, e, e / 4, 20, target, start(i, e));
     drawNoise($("noise"), photos[i], adv);
     draw($("attacked"), adv);
     const before = softmax(forward(params, photos[i]));
-    const best = showTop(softmax(forward(params, adv)));
+    const after = softmax(forward(params, adv));
+    const best = showTop(after);
     const was = before.indexOf(Math.max(...before));
-    $("readout").textContent = attackMessage(CLASSES, label, was, best, eps.value);
-    shown = true;
+    $("readout").textContent = target === null
+      ? `${method}: ${attackMessage(CLASSES, label, was, best, eps.value)}`
+      : targetMessage(CLASSES, target, best, after[best], eps.value, method);
+    shown = method;
   }
   function pick(i) {
     if (current >= 0) buttons[current].setAttribute("aria-pressed", "false");
@@ -99,7 +122,7 @@ async function main() {
       : `The network says ${CLASSES[best]}, but it is a ${CLASSES[ph.label[i]]}.`;
   }
   pick(0);
-  $("attack").disabled = false;
+  $("fgsm").disabled = $("pgd").disabled = false;
 }
 
 main().catch((e) => { $("readout").textContent = `Could not load the network: ${e.message}`; });

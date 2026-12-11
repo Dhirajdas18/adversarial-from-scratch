@@ -43,5 +43,27 @@ def test_attack_readout_names_what_changed():
 def test_slider_reruns_a_shown_attack_and_speaks_its_unit():
     js = (SITE / "lab.js").read_text()
     assert "aria-valuetext" in js
-    listener = js[js.index('eps.addEventListener("input"'):].split("});")[0]
-    assert "attack()" in listener
+    listener = js[js.index('eps.addEventListener("change"'):].split("});")[0]
+    assert "attack(shown)" in listener
+
+
+def test_targeted_readout_says_whether_the_aim_was_reached():
+    import json
+    import subprocess
+
+    script = f"""
+import {{ targetMessage }} from {json.dumps((SITE / "readout.js").as_uri())};
+const C = ["cat", "dog", "bird"];
+console.log(JSON.stringify([targetMessage(C, 2, 2, 0.97, 8, "PGD"),
+                            targetMessage(C, 2, 1, 0.6, 8, "FGSM")]));
+"""
+    hit, miss = json.loads(subprocess.run(["node", "--input-type=module", "-"], input=script,
+                                          capture_output=True, text=True, check=True).stdout)
+    assert "bird" in hit and "97%" in hit and "PGD" in hit and "not" not in hit
+    assert "not" in miss and "dog" in miss and "FGSM" in miss
+
+
+def test_lab_has_fgsm_pgd_and_aim_controls():
+    html = (SITE / "index.html").read_text()
+    for needle in ('id="fgsm"', 'id="pgd"', '<select id="aim"', '<label for="aim"'):
+        assert needle in html

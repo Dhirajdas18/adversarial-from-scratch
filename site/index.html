@@ -15,8 +15,9 @@
   <header>
     <h1>Invisible-noise lab</h1>
     <p>A small convolutional network, trained on CIFAR-10, looks at 100 test photos (32×32 pixels,
-      10 of each class) right here in your browser. Pick one, then press Attack: every pixel moves by
-      at most ε in the direction that hurts the network most.</p>
+      10 of each class) right here in your browser. Pick one and attack it: every pixel moves by
+      at most ε. FGSM takes one step in the direction that hurts the network most; PGD takes 20 small
+      ones. Aim at a class to make the network say it.</p>
     <p class="source"><a href="https://github.com/Dhirajdas18/adversarial-from-scratch">Code and findings on GitHub</a></p>
   </header>
 
@@ -30,9 +31,16 @@
           <figure><canvas id="attacked" width="32" height="32" role="img" aria-label="The attacked photo"></canvas><figcaption>attacked</figcaption></figure>
         </div>
         <div class="attack">
-          <label for="eps">Noise size ε <output id="eps-out" for="eps">8/255</output></label>
-          <input type="range" id="eps" min="0" max="16" step="1" value="8">
-          <button type="button" id="attack" disabled>Attack (FGSM)</button>
+          <span class="field"><label for="eps">Noise size ε <output id="eps-out" for="eps">8/255</output></label>
+          <input type="range" id="eps" min="0" max="16" step="1" value="8"></span>
+          <span class="field"><label for="aim">Aim</label>
+          <select id="aim">
+            <option value="">any wrong class</option>
+          </select></span>
+          <div class="buttons">
+            <button type="button" id="fgsm" disabled>FGSM (1 step)</button>
+            <button type="button" id="pgd" disabled>PGD (20 steps)</button>
+          </div>
         </div>
         <dl class="facts">
           <dt>Photo</dt><dd id="f-index">pick a photo</dd>

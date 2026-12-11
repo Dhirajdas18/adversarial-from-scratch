@@ -166,6 +166,22 @@ export function fgsm(p, photo, label, eps) {
   return out;
 }
 
+// PGD: `steps` sign steps of size alpha from photo + start (or the photo itself), each kept in
+// [0, 1] and within eps of the photo. target = a class index (targeted) or null (untargeted).
+export function pgd(p, photo, label, eps, alpha, steps, target = null, start = null) {
+  const n = photo.length, sign = target === null ? 1 : -1, lab = target === null ? label : target;
+  let x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = Math.min(1, Math.max(0, photo[i] + (start ? start[i] : 0)));
+  for (let k = 0; k < steps; k++) {
+    const g = inputGrad(p, x, lab);
+    for (let i = 0; i < n; i++) {
+      const v = Math.min(1, Math.max(0, x[i] + sign * alpha * Math.sign(g[i])));
+      x[i] = photo[i] + Math.min(eps, Math.max(-eps, v - photo[i]));
+    }
+  }
+  return x;
+}
+
 export function softmax(z) {
   const m = Math.max(...z);
   const e = z.map((v) => Math.exp(v - m));

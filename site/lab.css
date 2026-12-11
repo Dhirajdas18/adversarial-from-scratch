@@ -92,6 +92,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 .attack label { color: var(--muted); }
 .attack output { color: var(--ink); font-weight: 600; margin-left: 0.3rem; }
 .attack input { width: 10rem; accent-color: var(--ink); }
+.attack select { font: inherit; padding: 0.3rem 0.4rem; border: 1px solid var(--muted); border-radius: 3px; background: var(--paper); color: var(--ink); }
+.attack .buttons { flex-basis: 100%; }
+.field { display: inline-flex; align-items: center; gap: 0.5rem; }
 .top-title { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .top { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.4rem; max-width: 22rem; }
 .top li { display: grid; grid-template-columns: 6.5rem 1fr 3.2rem; align-items: center; gap: 0.6rem; }
