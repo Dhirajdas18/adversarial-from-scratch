@@ -29,3 +29,17 @@ def test_load_shapes():
 def test_stats_match_constants():
     mean, std = data.stats()
     assert np.allclose(mean, data.MEAN, atol=1e-6) and np.allclose(std, data.STD, atol=1e-6)
+
+
+def test_bad_download_never_enters_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "ROOT", tmp_path)
+    monkeypatch.setenv("ADV_DOWNLOAD", "1")
+    monkeypatch.setattr(data.urllib.request, "urlretrieve",
+                        lambda url, dest: open(dest, "wb").write(b"truncated"))
+    with pytest.raises(ValueError, match="SHA-256"):
+        data._parquet("test")
+    assert not any((tmp_path / "hf").iterdir())  # neither the file nor its .part stays
+
+
+def test_url_pinned_to_a_revision():
+    assert "/resolve/main/" not in data.URL and len(data.REVISION) == 40

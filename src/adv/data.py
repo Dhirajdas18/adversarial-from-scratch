@@ -17,7 +17,8 @@ import numpy as np
 CLASSES = ("airplane", "automobile", "bird", "cat", "deer",
            "dog", "frog", "horse", "ship", "truck")
 ROOT = Path(os.environ.get("ADV_DATA", Path.home() / ".cache" / "adv"))
-URL = ("https://huggingface.co/datasets/uoft-cs/cifar10/resolve/main/plain_text/"
+REVISION = "0b2714987fa478483af9968de7c934580d0bb9a2"  # dataset commit the hashes belong to
+URL = (f"https://huggingface.co/datasets/uoft-cs/cifar10/resolve/{REVISION}/plain_text/"
        "{}-00000-of-00001.parquet")
 SHA256 = {
     "train": "8428b53a88a11ac374111006708df51469e315a22ac6d66470afd9c78d2ae883",
@@ -38,13 +39,21 @@ def _parquet(name: str) -> Path:
         if not os.environ.get("ADV_DOWNLOAD"):
             raise FileNotFoundError(f"{path} missing; set ADV_DOWNLOAD=1 to fetch it")
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".part")
-        urllib.request.urlretrieve(URL.format(name), tmp)
-        tmp.replace(path)
+        tmp = path.with_suffix(f".{os.getpid()}.part")
+        try:
+            urllib.request.urlretrieve(URL.format(name), tmp)
+            _check(tmp, name)  # a bad download never enters the cache
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    _check(path, name)
+    return path
+
+
+def _check(path: Path, name: str) -> None:
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if digest != SHA256[name]:
         raise ValueError(f"{path} has SHA-256 {digest}, expected {SHA256[name]}")
-    return path
 
 
 def _decode(name: str) -> tuple[np.ndarray, np.ndarray]:
@@ -63,7 +72,7 @@ def load(train: bool) -> tuple[np.ndarray, np.ndarray]:
     cache = ROOT / f"{name}.npz"
     if not cache.exists():
         X, y = _decode(name)
-        tmp = cache.with_suffix(".tmp.npz")
+        tmp = cache.with_suffix(f".{os.getpid()}.tmp.npz")
         np.savez(tmp, X=X, y=y)
         tmp.replace(cache)
     with np.load(cache) as d:

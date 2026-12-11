@@ -49,3 +49,13 @@ def test_augment_is_a_shifted_crop():
         assert any(torch.equal(out[i], w) or torch.equal(out[i].flip(2), w)
                    for w in (xp[i, :, r:r + 32, c:c + 32] for r in range(9) for c in range(9)))
     assert not torch.equal(out, x)
+
+
+@needs_data
+def test_resume_refuses_other_settings(tmp_path):
+    train.train(out=tmp_path / "runs", models=tmp_path / "models", stop_after=1, **KW)
+    other = {**KW, "limit": 128}
+    with pytest.raises(ValueError, match="different settings"):
+        train.train(out=tmp_path / "runs", models=tmp_path / "models", **other)
+    with pytest.raises(ValueError, match="different settings"):
+        train.train(out=tmp_path / "runs", models=tmp_path / "models", **{**KW, "epochs": 3})

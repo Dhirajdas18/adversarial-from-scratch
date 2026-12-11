@@ -41,8 +41,7 @@ async function main() {
   const buttons = photos.map((px, i) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.setAttribute("role", "option");
-    b.setAttribute("aria-selected", "false");
+    b.setAttribute("aria-pressed", "false");
     b.setAttribute("aria-label", `test photo ${ph.index[i]}, ${CLASSES[ph.label[i]]}`);
     const c = document.createElement("canvas");
     c.width = c.height = 32;
@@ -54,9 +53,10 @@ async function main() {
   });
   let current = -1;
   function pick(i) {
-    if (current >= 0) buttons[current].setAttribute("aria-selected", "false");
+    if (current >= 0) buttons[current].setAttribute("aria-pressed", "false");
     current = i;
-    buttons[i].setAttribute("aria-selected", "true");
+    buttons[i].setAttribute("aria-pressed", "true");
+    $("big").setAttribute("aria-label", `Test photo ${ph.index[i]}, enlarged`);
     draw($("big"), photos[i]);
     $("f-index").textContent = `#${ph.index[i]} of the 10,000 test photos`;
     $("f-true").textContent = CLASSES[ph.label[i]];

@@ -12,7 +12,6 @@ dependencies = [
     "pillow>=13.0.0",
     "pyarrow>=26.0.1",
     "torch>=2.15.0",
-    "torchvision>=0.29.2",
 ]
 
 [project.scripts]
@@ -39,3 +38,13 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]
+
+# Linux (CI, Pages) has no GPU here: CPU-only PyTorch skips several GB of CUDA packages.
+# macOS keeps PyPI's build, which has the MPS backend.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

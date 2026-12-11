@@ -41,7 +41,7 @@ def _accuracy(model, X, y, batch=1000):
 
 
 def _save(obj, path: Path):
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
     torch.save(obj, tmp)
     os.replace(tmp, path)
 
@@ -68,8 +68,12 @@ def train(kind="normal", seed=0, epochs=30, device="mps", limit=None, out=Path("
     gen = torch.Generator().manual_seed(seed)
     ckpt = out / f"{kind}_s{seed}.pt"
     start, history = 0, []
+    config = {"limit": limit, "epochs": epochs, "lr": lr, "batch": batch}
     if ckpt.exists():
         s = torch.load(ckpt, map_location=dev, weights_only=True)
+        if s.get("config") != config:  # resuming another run would mix two schedules
+            raise ValueError(f"{ckpt} was made with different settings {s.get('config')}, "
+                             f"not {config}; delete it to start again")
         model.load_state_dict(s["model"])
         opt.load_state_dict(s["opt"])
         sched.load_state_dict(s["sched"])
@@ -93,7 +97,7 @@ def train(kind="normal", seed=0, epochs=30, device="mps", limit=None, out=Path("
                         "seconds": round(time.time() - t0, 2)})
         _save({"model": model.state_dict(), "opt": opt.state_dict(),
                "sched": sched.state_dict(), "gen": gen.get_state(), "epoch": epoch + 1,
-               "history": history}, ckpt)
+               "history": history, "config": config}, ckpt)
         print(f"{kind} s{seed} epoch {epoch + 1}/{epochs} {history[-1]}", flush=True)
         if stop_after is not None and epoch + 1 >= stop_after:
             return {"history": history, "path": None}
