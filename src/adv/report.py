@@ -484,3 +484,174 @@ def topic3(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
     _steps_chart(result, fig_dir)
     (data_dir / "t3.json").write_text(json.dumps(result, indent=1))
     return result
+
+
+NETS = (("CNN", "normal", 0), ("CNN", "normal", 1), ("CNN", "normal", 2),
+        ("MLP", "mlp", 0), ("MLP", "mlp", 1), ("MLP", "mlp", 2))
+N_WHY = 1000  # photos for the gradient-agreement measure, fixed in advance
+
+
+def _groups(mat) -> dict:
+    """Mean and range of a 6 x 6 source-by-target table over the pair groups of the plan."""
+    m = np.array(mat)
+    arch = [a for a, _, _ in NETS]
+    pick = {"white_box": [], "cnn_to_cnn": [], "mlp_to_mlp": [], "cnn_to_mlp": [],
+            "mlp_to_cnn": []}
+    for i, a in enumerate(arch):
+        for j, b in enumerate(arch):
+            key = "white_box" if i == j else f"{a.lower()}_to_{b.lower()}"
+            pick[key].append(float(m[i, j]))
+    return {k: _stats(v) for k, v in pick.items() if v}
+
+
+def _input_grads(p, X, y) -> np.ndarray:
+    m = torchnet.from_numpy(p)
+    xg = torch.tensor(X).requires_grad_(True)
+    (g,) = torch.autograd.grad(F.cross_entropy(m(xg), torch.tensor(y), reduction="sum"), xg)
+    return g.flatten(1).numpy()
+
+
+def _agreement(G) -> tuple:
+    """Share of pixel-gradient signs that agree, and the mean cosine, for every pair of networks."""
+    n = len(G)
+    sign = np.zeros((n, n))
+    cos = np.zeros((n, n))
+    for i in range(n):
+        for j in range(n):
+            a, b = G[i], G[j]
+            both = (a != 0) & (b != 0)
+            sign[i, j] = float((np.sign(a) == np.sign(b))[both].mean())
+            na, nb = np.linalg.norm(a, axis=1), np.linalg.norm(b, axis=1)
+            cos[i, j] = float(np.mean((a * b).sum(1) / (na * nb + 1e-30)))
+    return sign.tolist(), cos.tolist()
+
+
+def _matrix_chart(result, fig_dir) -> None:
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap
+
+    names = result["nets"]
+    cmap = LinearSegmentedColormap.from_list("acc", [plots.SERIES[7], "#f4efe6", plots.SERIES[0]])
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 5.2))
+    for ax, key, title in ((axes[0], "fgsm", "FGSM"), (axes[1], "pgd", "PGD, 20 steps")):
+        m = np.array(result[key])
+        ax.imshow(m, cmap=cmap, vmin=0, vmax=0.85)
+        for i in range(len(names)):
+            for j in range(len(names)):
+                ax.text(j, i, f"{100 * m[i, j]:.0f}", ha="center", va="center", fontsize=9,
+                        color=plots.TEXT)
+        ax.set_xticks(range(len(names)), names, rotation=45, ha="right", fontsize=8.5)
+        ax.set_yticks(range(len(names)), names, fontsize=8.5)
+        ax.axhline(2.5, color=plots.SURFACE, lw=3)
+        ax.axvline(2.5, color=plots.SURFACE, lw=3)
+        ax.grid(False)
+        ax.set_xlabel("attacked network (target)")
+        ax.set_title(title, fontsize=11)
+    axes[0].set_ylabel("network the noise was built on (source)")
+    fig.suptitle("Accuracy (%) of each network on noise built on another, ε = 8/255, "
+                 "10,000 test photos", x=0.02, ha="left", fontsize=12, fontweight="semibold",
+                 color=plots.TEXT)
+    fig.tight_layout()
+    plots.save(fig, fig_dir, "t4_matrix", animate=False)
+
+
+def _transfer_eps_chart(result, fig_dir, animate) -> None:
+    import matplotlib.pyplot as plt
+
+    s = result["eps_sweep"]
+    e255 = [round(e * 255) for e in s["eps"]]
+    fig, ax = plt.subplots(figsize=(8.5, 4.4))
+    for key, color, label in (("white_box", plots.SERIES[7], "on CNN s0 itself (white-box)"),
+                              ("to_cnn", plots.SERIES[1], "on CNN s1 (other seed)"),
+                              ("to_mlp", plots.SERIES[0], "on MLP s0 (other architecture)")):
+        for att, ls in (("pgd", "-"), ("fgsm", "--")):
+            ax.plot(e255, s[key][att], color=color, ls=ls, lw=2, marker="o", ms=3.5,
+                    label=f"{att.upper()} {label}")
+    ax.set_xticks(e255)
+    ax.set_ylim(0, 1)
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    ax.set_xlabel("noise size ε, in 255ths; noise always built on CNN s0")
+    ax.set_ylabel("accuracy on the 10,000 test photos")
+    ax.legend(loc="upper right", frameon=False, fontsize=8.5, ncol=2)
+    ax.set_title("Noise built on one CNN fools another CNN, not the dense network")
+    plots.save(fig, fig_dir, "t4_eps", animate)
+
+
+def _why_chart(result, fig_dir) -> None:
+    import matplotlib.pyplot as plt
+
+    arch = [a for a, _, _ in NETS]
+    sign, harm = np.array(result["why"]["sign_agreement"]), np.array(result["beyond_random"]["pgd"])
+    fig, ax = plt.subplots(figsize=(7.8, 4.6))
+    colors = {"cnn_to_cnn": plots.SERIES[1], "mlp_to_mlp": plots.SERIES[2],
+              "cnn_to_mlp": plots.SERIES[0], "mlp_to_cnn": plots.SERIES[6]}
+    for key, color in colors.items():
+        pts = [(sign[i, j], 100 * harm[i, j]) for i, a in enumerate(arch)
+               for j, b in enumerate(arch)
+               if i != j and f"{a.lower()}_to_{b.lower()}" == key]
+        ax.scatter(*zip(*pts, strict=True), color=color, s=36,
+                   label=key.replace("_to_", " → ").upper())
+    ax.axvline(0.5, color=plots.MUTED, lw=0.8, ls=":")
+    ax.text(0.503, 0.5, "50%: signs agree\nby chance", fontsize=8.5, color=plots.MUTED,
+            transform=ax.get_xaxis_transform(), va="top")
+    ax.axhline(0, color=plots.MUTED, lw=0.8)
+    ax.xaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    ax.set_xlabel(f"pixel-gradient signs that agree between the two networks ({N_WHY:,} photos)")
+    ax.set_ylabel("accuracy points lost beyond\nrandom noise of the same size")
+    ax.legend(frameon=False, fontsize=9, loc="center left", bbox_to_anchor=(0.3, 0.5))
+    ax.set_title("Where gradients agree only by chance, the noise does not transfer")
+    plots.save(fig, fig_dir, "t4_why", animate=False)
+
+
+def topic4(out: Path = Path("docs"), animate: bool = True, models: Path = Path("models"),
+           n_test=None, n_why=N_WHY) -> dict:
+    from adv import attacks
+
+    plots.style()
+    fig_dir, data_dir = out / "img", out / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    X, y = data.load(False)
+    if n_test:
+        X, y = X[:n_test], y[:n_test]
+    names = [f"{a} s{s}" for a, _, s in NETS]
+    params = [torchnet.load_npz(models / f"{k}_s{s}.npz") for _, k, s in NETS]
+    tgt = _targets(y, 0)
+    guess = lambda p, xa: _predict_all(p, xa).argmax(1)  # noqa: E731
+    clean = [float((guess(p, X) == y).mean()) for p in params]
+    rand = [float((guess(p, attacks.random_sign(X, EPS_HEAD, np.random.default_rng(0))) == y)
+                  .mean()) for p in params]
+    fg, pg, ts = [], [], []
+    for (_, _, s), src in zip(NETS, params, strict=True):
+        xf = _fgsm_all(src, X, y, EPS_HEAD)
+        xp = _pgd_all(src, X, y, EPS_HEAD, PGD_STEPS, EPS_HEAD / 4, s)
+        xt = _pgd_all(src, X, y, EPS_HEAD, PGD_STEPS, EPS_HEAD / 4, s, tgt)
+        fg.append([float((guess(p, xf) == y).mean()) for p in params])
+        pg.append([float((guess(p, xp) == y).mean()) for p in params])
+        ts.append([float((guess(p, xt) == tgt).mean()) for p in params])
+    src = params[0]  # CNN s0 -> itself, CNN s1 and MLP s0
+    pairs = (("white_box", src), ("to_cnn", params[1]), ("to_mlp", params[3]))
+    sweep = {"eps": list(EPS), **{k: {"fgsm": [], "pgd": []} for k, _ in pairs}}
+    for e in EPS:
+        xf, xp = _fgsm_all(src, X, y, e), _pgd_all(src, X, y, e, PGD_STEPS, e / 4, 0)
+        for key, p in pairs:
+            sweep[key]["fgsm"].append(float((guess(p, xf) == y).mean()))
+            sweep[key]["pgd"].append(float((guess(p, xp) == y).mean()))
+    sign, cos = _agreement([_input_grads(p, X[:n_why], y[:n_why]) for p in params])
+    # paired control: accuracy under random +-eps noise minus accuracy under the attack, per target
+    beyond = {k: [[rand[j] - m[i][j] for j in range(len(NETS))] for i in range(len(NETS))]
+              for k, m in (("fgsm", fg), ("pgd", pg))}
+    result = {
+        "nets": names, "test_photos": len(X), "eps": EPS_HEAD, "clean": clean,
+        "random": rand, "fgsm": fg, "pgd": pg, "targeted_success": ts, "beyond_random": beyond,
+        "groups": {"fgsm": _groups(fg), "pgd": _groups(pg), "targeted_success": _groups(ts),
+                   "fgsm_beyond_random": _groups(beyond["fgsm"]),
+                   "pgd_beyond_random": _groups(beyond["pgd"])},
+        "eps_sweep": sweep,
+        "why": {"photos": n_why, "sign_agreement": sign, "cosine": cos,
+                "groups_sign": _groups(sign), "groups_cosine": _groups(cos)},
+    }
+    _matrix_chart(result, fig_dir)
+    _transfer_eps_chart(result, fig_dir, animate)
+    _why_chart(result, fig_dir)
+    (data_dir / "t4.json").write_text(json.dumps(result, indent=1))
+    return result

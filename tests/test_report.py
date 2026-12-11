@@ -3,7 +3,7 @@ import json
 import pytest
 
 from adv import data, train
-from adv.report import topic1, topic2, topic3
+from adv.report import topic1, topic2, topic3, topic4
 
 pytestmark = pytest.mark.skipif(not data.available(), reason="CIFAR-10 not cached")
 
@@ -65,3 +65,26 @@ def test_topic3_writes_outputs(tmp_path):
     assert s["acc_at_16_ok"] == (s["acc_at_16_max"] <= 0.01)
     assert s["steps_never_help_ok"] == (s["steps_largest_rise"] <= 0.001)
     assert d["art_match"]["untargeted"]["photos"] == 10 and len(d["targeted_example"]) == 9
+
+
+def test_topic4_writes_outputs(tmp_path):
+    models = tmp_path / "models"
+    for kind in ("normal", "mlp"):
+        for s in (0, 1, 2):
+            train.train(kind, seed=s, epochs=1, device="cpu", limit=256, out=tmp_path / "runs",
+                        models=models)
+    topic4(tmp_path / "docs", animate=False, models=models, n_test=60, n_why=20)
+    for name in ("t4_matrix", "t4_eps", "t4_why"):
+        assert (tmp_path / "docs" / "img" / f"{name}.png").exists()
+    d = json.loads((tmp_path / "docs" / "data" / "t4.json").read_text())
+    assert d["nets"] == ["CNN s0", "CNN s1", "CNN s2", "MLP s0", "MLP s1", "MLP s2"]
+    assert all(len(r) == 6 for r in d["pgd"]) and len(d["pgd"]) == 6
+    assert set(d["groups"]["pgd"]) == {"white_box", "cnn_to_cnn", "mlp_to_mlp", "cnn_to_mlp",
+                                       "mlp_to_cnn"}
+    assert len(d["groups"]["pgd"]["cnn_to_mlp"]) == 3  # mean, min, max
+    assert all(abs(d["why"]["sign_agreement"][i][i] - 1) < 1e-12 for i in range(6))
+    assert d["eps_sweep"]["white_box"]["pgd"][0] == d["clean"][0]  # eps 0 = clean
+    # paired control: harm beyond random noise of the same size on the same target
+    for k in ("fgsm", "pgd"):
+        assert abs(d["beyond_random"][k][1][3] - (d["random"][3] - d[k][1][3])) < 1e-12
+        assert set(d["groups"][f"{k}_beyond_random"]) == set(d["groups"]["pgd"])
