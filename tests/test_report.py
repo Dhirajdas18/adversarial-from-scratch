@@ -3,7 +3,7 @@ import json
 import pytest
 
 from adv import data, train
-from adv.report import topic1, topic2, topic3, topic4, topic5
+from adv.report import topic1, topic2, topic3, topic4, topic5, topic6
 
 pytestmark = pytest.mark.skipif(not data.available(), reason="CIFAR-10 not cached")
 
@@ -150,3 +150,36 @@ def test_autoattack_mask_only_keeps_photos_the_network_had_right(tmp_path):
         m = _autoattack(p, X, y, 8 / 255, device="cpu", attacks=attacks)
         assert m.shape == (20,) and m.dtype == bool
         assert not (m & ~right).any()  # an attack never makes a wrong photo right
+
+
+def test_topic6_writes_outputs(tmp_path, monkeypatch):
+    from adv import report
+
+    # real AutoAttack is covered by the test above; here a cheap stand-in (PGD-5) checks plumbing
+    def fake_aa(p, X, y, eps, device=None, attacks=None, **_):
+        xa = report._pgd_all(p, X, y, eps, 5, eps / 2, 7)
+        return report._predict_all(p, xa).argmax(1) == y
+
+    monkeypatch.setattr(report, "_autoattack", fake_aa)
+    models = tmp_path / "models"
+    for kind in ("normal", "pgd"):
+        for s in (0, 1):
+            train.train(kind, seed=s, epochs=1, device="cpu", limit=256, out=tmp_path / "runs",
+                        models=models)
+    topic6(tmp_path / "docs", animate=False, seeds=(0, 1), models=models, n_test=30, per_class=1,
+           n_key=10, cache=tmp_path / "cache")
+    for name in ("t6_eps", "t6_attacks"):
+        assert (tmp_path / "docs" / "img" / f"{name}.png").exists()
+    d = json.loads((tmp_path / "docs" / "data" / "t6.json").read_text())
+    assert d["subset_photos"] == 10 and d["test_photos"] == 30
+    for kind in ("normal", "pgd"):
+        h = d[kind]["at_8"]
+        for s in range(2):  # a photo survives all three only if it survives each
+            assert h["all_three"][s] <= min(h["fgsm"][s], h["pgd"][s], h["autoattack"][s]) + 1e-12
+        sw = d[kind]["sweep_subset"]
+        assert len(sw["all_three"]["mean"]) == 6 and sw["all_three"]["mean"][0] == sw["clean"]
+    c = d["checks"]
+    assert c["all_passed"] == (c["autoattack_le_pgd"] and c["square_not_stronger"]
+                               and c["transfer_weaker"])
+    assert d["cpu_vs_gpu"]["photos"] == 10
+    assert len(d["summary"]["only_autoattack_photos_8"]) == 2

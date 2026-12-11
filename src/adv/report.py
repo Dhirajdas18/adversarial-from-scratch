@@ -848,3 +848,152 @@ def _autoattack(p, X, y, eps, device=None, attacks=None, batch=1000, seed=0) -> 
         pred = torch.cat([m(xa[i:i + batch].to(dev)).argmax(1).cpu()
                           for i in range(0, len(X), batch)]).numpy()
     return pred == y
+
+
+AA_COMMIT = "a39220048b3c9f2cca9a4d3a54604793c68eca7e"  # pinned in pyproject.toml
+
+
+def _class_subset(y, per_class) -> np.ndarray:
+    """The first `per_class` test photos of each class, in test order (fixed before any run)."""
+    return np.sort(np.concatenate([np.flatnonzero(y == c)[:per_class] for c in range(10)]))
+
+
+def _cached(path: Path, fn) -> np.ndarray:
+    # shortcut: keyed by file name only (kind, seed, ε, photos), not by model contents;
+    # delete runs/t6_cache after retraining a network.
+    if path.exists():
+        return np.load(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    v = fn()
+    tmp = path.with_suffix(".tmp.npy")
+    np.save(tmp, v)
+    tmp.replace(path)
+    return v
+
+
+def _t6_eps_chart(result, fig_dir, animate) -> None:
+    import matplotlib.pyplot as plt
+
+    e255 = [round(e * 255) for e in result["eps"]]
+    fig, ax = plt.subplots(figsize=(8.5, 4.4))
+    for kind, color, label in (("normal", plots.SERIES[7], "normal training"),
+                               ("pgd", plots.SERIES[0], "adversarial training")):
+        sw = result[kind]["sweep_subset"]
+        for row in sw["all_three"]["per_seed"]:
+            ax.plot(e255, row, color=color, lw=0.7, alpha=0.4)
+        ax.plot(e255, sw["all_three"]["mean"], color=color, lw=2.2, marker="o", ms=4,
+                label=f"{label}: survives all three attacks")
+        ax.plot(e255, sw["autoattack"]["mean"], color=color, lw=1.4, ls=":",
+                label=f"{label}: AutoAttack alone")
+        ax.plot(e255, sw["pgd"]["mean"], color=color, lw=1.4, ls="--",
+                label=f"{label}: PGD-20 alone")
+    ax.axvline(8, color=plots.TEXT_2, lw=0.8, ls=":")
+    ax.set_xticks(e255)
+    ax.set_ylim(0, 1)
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    ax.set_xlabel("noise size ε, in 255ths (largest change to any pixel)")
+    ax.set_ylabel(f"accuracy on {result['subset_photos']:,} test photos")
+    ax.legend(loc="upper right", frameon=False, fontsize=8.5)
+    ax.set_title("A photo counts only if it survives FGSM, PGD and AutoAttack")
+    plots.save(fig, fig_dir, "t6_eps", animate)
+
+
+def _t6_attacks_chart(result, fig_dir) -> None:
+    import matplotlib.pyplot as plt
+
+    h = result["pgd"]["at_8"]
+    names = (("fgsm", "FGSM"), ("pgd", "PGD-20"), ("autoattack", "AutoAttack"),
+             ("all_three", "all three\n(per photo)"))
+    fig, ax = plt.subplots(figsize=(7.5, 4.2))
+    for i, (k, _) in enumerate(names):
+        v = h[k]
+        ax.bar(i, np.mean(v), color=plots.SERIES[0], alpha=0.85 if k == "all_three" else 0.45,
+               width=0.6)
+        ax.scatter([i] * len(v), v, color=plots.TEXT, s=12, zorder=3)
+        ax.text(i, np.mean(v) + 0.01, f"{np.mean(v):.1%}", ha="center", fontsize=9)
+    ax.set_xticks(range(len(names)), [n for _, n in names])
+    ax.set_ylim(0, max(max(h[k]) for k, _ in names) + 0.06)
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    ax.set_ylabel(f"accuracy on all {result['test_photos']:,} test photos")
+    ax.set_title("Robust networks at 8/255: each attack, and all of them (dots = seeds)")
+    plots.save(fig, fig_dir, "t6_attacks", animate=False)
+
+
+def topic6(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
+           models: Path = Path("models"), n_test=None, per_class=100, n_key=500,
+           cache: Path = Path("runs/t6_cache")) -> dict:
+    plots.style()
+    fig_dir, data_dir = out / "img", out / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    X, y = data.load(False)
+    if n_test:
+        X, y = X[:n_test], y[:n_test]
+    sub = _class_subset(y, per_class)
+    right = lambda p, xa, yy=y: _predict_all(p, xa).argmax(1) == yy  # noqa: E731
+    aa = lambda tag, p, Xa, ya, e, **kw: _cached(  # noqa: E731
+        cache / f"{tag}_e{round(e * 255)}_{len(Xa)}.npy",
+        lambda: _autoattack(p, Xa, ya, e, **kw))
+    i8 = EPS.index(EPS_HEAD)
+    result = {"eps": list(EPS), "test_photos": len(X), "subset_photos": len(sub),
+              "autoattack": {"version": "standard", "commit": AA_COMMIT, "seed": 0},
+              "pgd_steps": PGD_STEPS, "alpha": "eps/4"}
+    params, masks = {}, {}
+    for kind in ("normal", "pgd"):
+        params[kind] = {s: torchnet.load_npz(models / f"{kind}_s{s}.npz") for s in seeds}
+        at8 = {k: [] for k in ("fgsm", "pgd", "autoattack", "all_three")}
+        sw = {k: [] for k in ("fgsm", "pgd", "autoattack", "all_three")}
+        clean_sub = []
+        for s in seeds:
+            p = params[kind][s]
+            fg = [right(p, _fgsm_all(p, X, y, e)) for e in EPS]
+            pg = [right(p, _pgd_all(p, X, y, e, PGD_STEPS, e / 4, s)) for e in EPS]
+            a8 = aa(f"{kind}_s{s}_full", p, X, y, EPS_HEAD)
+            both = fg[i8] & pg[i8] & a8
+            masks[(kind, s)] = {"fgsm": fg[i8], "pgd": pg[i8], "aa": a8, "all": both}
+            for k, m in (("fgsm", fg[i8]), ("pgd", pg[i8]), ("autoattack", a8),
+                         ("all_three", both)):
+                at8[k].append(float(m.mean()))
+            a_sub = [pg[0][sub] if e == 0 else aa(f"{kind}_s{s}_sub", p, X[sub], y[sub], e)
+                     for e in EPS]
+            clean_sub.append(float(pg[0][sub].mean()))
+            sw["fgsm"].append([float(f[sub].mean()) for f in fg])
+            sw["pgd"].append([float(g[sub].mean()) for g in pg])
+            sw["autoattack"].append([float(a.mean()) for a in a_sub])
+            sw["all_three"].append([float((f[sub] & g[sub] & a).mean())
+                                    for f, g, a in zip(fg, pg, a_sub, strict=True)])
+        result[kind] = {
+            "at_8": {**at8, "all_three_stats": _stats(at8["all_three"])},
+            "sweep_subset": {"clean": float(np.mean(clean_sub)),
+                             **{k: {"per_seed": v, "mean": np.mean(v, 0).tolist()}
+                                for k, v in sw.items()}}}
+    first = seeds[0]
+    rb, nm = params["pgd"][first], params["normal"][first]
+    sq = aa(f"pgd_s{first}_square", rb, X[sub], y[sub], EPS_HEAD, attacks=["square"])
+    aa_sub8 = aa(f"pgd_s{first}_sub", rb, X[sub], y[sub], EPS_HEAD)
+    transfer = right(rb, _pgd_all(nm, X, y, EPS_HEAD, PGD_STEPS, EPS_HEAD / 4, first))
+    h = result["pgd"]["at_8"]
+    checks = {
+        "autoattack_le_pgd": all(a <= g for a, g in zip(h["autoattack"], h["pgd"], strict=True)),
+        "square_acc_subset": float(sq.mean()), "autoattack_acc_subset": float(aa_sub8.mean()),
+        "transfer_acc": float(transfer.mean()),
+        "white_box_all_three_acc": h["all_three"][0]}
+    checks["square_not_stronger"] = checks["square_acc_subset"] >= checks["autoattack_acc_subset"]
+    checks["transfer_weaker"] = checks["transfer_acc"] >= checks["white_box_all_three_acc"]
+    checks["all_passed"] = (checks["autoattack_le_pgd"] and checks["square_not_stronger"]
+                            and checks["transfer_weaker"])
+    gpu = masks[("pgd", first)]["aa"][:n_key]
+    cpu = aa(f"pgd_s{first}_cpu", rb, X[:n_key], y[:n_key], EPS_HEAD, device="cpu")
+    result["cpu_vs_gpu"] = {"photos": n_key, "same_outcome": int((gpu == cpu).sum()),
+                            "gpu_acc": float(gpu.mean()), "cpu_acc": float(cpu.mean()),
+                            "within_1_point": bool(abs(gpu.mean() - cpu.mean()) <= 0.01)}
+    result["checks"] = checks
+    result["summary"] = {
+        "drop_pgd_to_all_three_points": [100 * (g - a) for g, a in
+                                         zip(h["pgd"], h["all_three"], strict=True)],
+        # photos FGSM and PGD both left right but AutoAttack fooled
+        "only_autoattack_photos_8": [int((masks[("pgd", s)]["fgsm"] & masks[("pgd", s)]["pgd"]
+                                          & ~masks[("pgd", s)]["aa"]).sum()) for s in seeds]}
+    _t6_eps_chart(result, fig_dir, animate)
+    _t6_attacks_chart(result, fig_dir)
+    (data_dir / "t6.json").write_text(json.dumps(result, indent=1))
+    return result
