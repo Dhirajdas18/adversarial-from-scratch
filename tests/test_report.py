@@ -59,6 +59,9 @@ def test_topic3_writes_outputs(tmp_path):
     assert d["pgd"]["per_seed"][0][0] == d["fgsm"]["per_seed"][0][0]  # eps 0: no change
     # eps 0 adds no noise: the target is "hit" only where the clean guess is already wrong
     assert d["targeted_success"]["per_seed"][0][0] <= 1 - d["pgd"]["per_seed"][0][0]
-    assert set(d["sanity"]) == {"pgd_le_fgsm_every_eps_and_seed", "acc_at_16_max",
-                                "steps_largest_rise"}
+    s = d["sanity"]
+    assert set(s) == {"pgd_le_fgsm_every_eps_and_seed", "acc_at_16_max", "acc_at_16_ok",
+                      "steps_largest_rise", "steps_never_help_ok", "all_passed"}
+    assert s["acc_at_16_ok"] == (s["acc_at_16_max"] <= 0.01)
+    assert s["steps_never_help_ok"] == (s["steps_largest_rise"] <= 0.001)
     assert d["art_match"]["untargeted"]["photos"] == 10 and len(d["targeted_example"]) == 9

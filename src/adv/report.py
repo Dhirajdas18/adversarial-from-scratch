@@ -433,6 +433,19 @@ def _targeted_chart(p, X, y, fig_dir) -> list:
     return rows
 
 
+def _sanity(pg, fg, sw) -> dict:
+    """Checks fixed in the plan (Carlini et al. 2019): PGD <= FGSM everywhere; accuracy at the
+    largest eps <= 1%; more steps never raise accuracy by more than 0.1 point."""
+    s = {"pgd_le_fgsm_every_eps_and_seed": bool(np.all(np.array(pg) <= np.array(fg))),
+         "acc_at_16_max": float(max(r[-1] for r in pg)),
+         "steps_largest_rise": float(np.max(np.diff(sw, axis=1))) if sw.shape[1] > 1 else 0.0}
+    s["acc_at_16_ok"] = s["acc_at_16_max"] <= 0.01
+    s["steps_never_help_ok"] = s["steps_largest_rise"] <= 0.001
+    s["all_passed"] = (s["pgd_le_fgsm_every_eps_and_seed"] and s["acc_at_16_ok"]
+                       and s["steps_never_help_ok"])
+    return s
+
+
 def topic3(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
            models: Path = Path("models"), n_test=None, n_art=500, steps_sweep=STEP_SWEEP) -> dict:
     from adv import attacks
@@ -463,12 +476,7 @@ def topic3(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
         "steps": {"steps": list(steps_sweep), **pack(sw)},
         "at_8": {"pgd_acc": _stats([r[i8] for r in pg]), "fgsm_acc": _stats([r[i8] for r in fg]),
                  "targeted_success": _stats([r[i8] for r in ts])},
-        "sanity": {
-            "pgd_le_fgsm_every_eps_and_seed": bool(np.all(np.array(pg) <= np.array(fg))),
-            "acc_at_16_max": float(max(r[-1] for r in pg)),
-            "steps_largest_rise": float(np.max(np.diff(sw_a, axis=1))) if sw_a.shape[1] > 1
-            else 0.0,
-        },
+        "sanity": _sanity(pg, fg, sw_a),
         "art_match": _pgd_art_match(params[seeds[0]], X[:n_art], y[:n_art]),
     }
     result["targeted_example"] = _targeted_chart(params[seeds[0]], X, y, fig_dir)

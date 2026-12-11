@@ -223,7 +223,10 @@
  "sanity": {
   "pgd_le_fgsm_every_eps_and_seed": true,
   "acc_at_16_max": 0.0,
-  "steps_largest_rise": 0.0
+  "steps_largest_rise": 0.0,
+  "acc_at_16_ok": true,
+  "steps_never_help_ok": true,
+  "all_passed": true
  },
  "art_match": {
   "untargeted": {

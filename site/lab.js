@@ -70,11 +70,25 @@ async function main() {
   const aim = $("aim");
   CLASSES.forEach((c, k) => aim.add(new Option(c, String(k))));
   eps.addEventListener("input", showEps);
-  // re-run on release, not on every tick: PGD takes about a second
-  eps.addEventListener("change", () => { if (shown) attack(shown); });
-  aim.addEventListener("change", () => { if (shown) attack(shown); });
-  $("fgsm").addEventListener("click", () => attack("FGSM"));
-  $("pgd").addEventListener("click", () => attack("PGD"));
+  // PGD blocks for about a second (longer on phones): show a busy state first, and fold a burst
+  // of slider changes (an arrow key held down) into one run with the latest settings
+  let pending = 0;
+  function run(method) {
+    clearTimeout(pending);
+    $("readout").textContent = `Running ${method}…`;
+    $("panel").setAttribute("aria-busy", "true");
+    $("fgsm").disabled = $("pgd").disabled = true;
+    pending = setTimeout(() => {
+      attack(method);
+      $("panel").setAttribute("aria-busy", "false");
+      $("fgsm").disabled = $("pgd").disabled = false;
+    }, 60);
+  }
+  // re-run on release, not on every tick
+  eps.addEventListener("change", () => { if (shown) run(shown); });
+  aim.addEventListener("change", () => { if (shown) run(shown); });
+  $("fgsm").addEventListener("click", () => run("FGSM"));
+  $("pgd").addEventListener("click", () => run("PGD"));
   function clearAttack() {
     for (const id of ["noise", "attacked"]) $(id).getContext("2d").clearRect(0, 0, 32, 32);
     shown = null;
@@ -104,10 +118,13 @@ async function main() {
     const was = before.indexOf(Math.max(...before));
     $("readout").textContent = target === null
       ? `${method}: ${attackMessage(CLASSES, label, was, best, eps.value)}`
-      : targetMessage(CLASSES, target, best, after[best], eps.value, method);
+      : targetMessage(CLASSES, label, was, target, best, after[best], eps.value, method);
     shown = method;
   }
   function pick(i) {
+    clearTimeout(pending); // a run still waiting belongs to the previous photo
+    $("panel").setAttribute("aria-busy", "false");
+    $("fgsm").disabled = $("pgd").disabled = false;
     if (current >= 0) buttons[current].setAttribute("aria-pressed", "false");
     current = i;
     buttons[i].setAttribute("aria-pressed", "true");

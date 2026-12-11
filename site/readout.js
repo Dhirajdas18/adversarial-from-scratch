@@ -12,9 +12,14 @@ export function attackMessage(classes, label, was, best, eps) {
 }
 
 // After a targeted attack: did the network end up saying the aimed-at class?
-export function targetMessage(classes, target, best, prob, eps, method) {
-  const pct = `${(100 * prob).toFixed(0)}%`;
+// label = true class, was = guess before the attack, best = guess after.
+export function targetMessage(classes, label, was, target, best, prob, eps, method) {
+  const pct = `${(100 * prob).toFixed(0)}%`, aim = `${method} aimed at ${classes[target]} (ε = ${eps}/255)`;
+  if (target === label)
+    return `${classes[target]} is this photo's true class: aim at another class to attack it.`;
+  if (was === target)
+    return `The network already said ${classes[target]} before any noise; after ${method} it says ${classes[best]} (${pct}).`;
   return best === target
-    ? `${method} aimed at ${classes[target]} (ε = ${eps}/255): the network now says ${classes[target]}, ${pct} sure.`
-    : `${method} aimed at ${classes[target]} (ε = ${eps}/255) did not get there: the network says ${classes[best]} (${pct}).`;
+    ? `${aim}: the network now says ${classes[target]}, ${pct} sure.`
+    : `${aim} did not get there: the network says ${classes[best]} (${pct}).`;
 }

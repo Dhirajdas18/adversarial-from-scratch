@@ -111,7 +111,7 @@ then takes many small FGSM-style steps. After each step it clips the photo to [0
 pixel that strayed more than ε from the original back to the edge of the budget. Settings, fixed
 before any run: 20 steps of size ε/4 (2/255 at the standard 8/255), one random start.
 
-<a href="docs/img/t3_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t3_eps.png"><img src="docs/img/t3_eps.gif" alt="Test accuracy against noise size for random noise, FGSM and PGD: PGD is lowest at every size, 31.4% at 1/255, 4.9% at 2/255 and 0% from 4/255"></picture></a>
+<a href="docs/img/t3_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t3_eps.png"><img src="docs/img/t3_eps.gif" alt="Test accuracy against noise size for random noise, FGSM and PGD: all three start at 84.1%; PGD is lowest at every nonzero size, 31.4% at 1/255, 4.9% at 2/255, 0.02% at 4/255 and 0% from 8/255"></picture></a>
 
 | ε (in 255ths) | 0 | 1 | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|---|
@@ -123,20 +123,21 @@ Accuracy on all 10,000 test photos, mean of the three networks.
 
 - **At 8/255 PGD leaves no test photo right**, on every one of the three networks (0 of 10,000
   each). FGSM left 2.2%.
-- **PGD beats FGSM at every noise size** on every network, and FGSM's odd rise from 8/255 to 16/255
+- **PGD beats FGSM at every nonzero noise size** on every network, and FGSM's odd rise from 8/255 to 16/255
   is gone: small steps do not overshoot.
 - **Even 2/255 leaves only 4.9% right**, against 84.1% without noise. That is a change of at most
   2 brightness levels out of 255 in any pixel.
 
 **Sanity checks from the literature** (Carlini et al., 2019, "On evaluating adversarial
-robustness"), all passed and recorded in `docs/data/t3.json`: PGD is at least as strong as FGSM at
-every ε and seed; accuracy at 16/255 is 0%; and more steps never raise accuracy.
+robustness"), with pass/fail rules fixed before the run and the results in `docs/data/t3.json`:
+PGD is at least as strong as FGSM at every ε and seed (passed); accuracy at 16/255 is at most 1%
+(passed: 0%); more steps never raise accuracy by more than 0.1 point (passed: never rose at all).
 
 <a href="docs/img/t3_steps.png"><img src="docs/img/t3_steps.png" alt="Accuracy at 8/255 against the number of PGD steps: 12.2% after 1 step, 0.6% after 2, 0% from 5 steps to 100"></a>
 
 With the same random start, accuracy at 8/255 is 12.2% after 1 step, 0.6% after 2 and 0% from 5
-steps on. One step from a random start is weaker than FGSM (2.2%), because it can only move
-2/255 from a random point; it is the steps that add up.
+steps on. One PGD step (12.2%) is weaker than FGSM (2.2%): it moves each pixel only 2/255 from a
+random point, where FGSM moves the full 8/255 from the photo. The steps are what add up.
 
 ### Targeted: make it say any class
 
@@ -159,7 +160,9 @@ every time, and the nine photos look alike.
 Robustness Toolbox's `ProjectedGradientDescent` (same ε, step and 20 steps) give the same final
 guess on all 500 test photos tried, untargeted and targeted, and both fool the network on all 500.
 The noise itself is identical on 469 of 500 photos untargeted but only 11 of 500 targeted: a sign
-flip at a near-zero gradient changes one step, and 20 steps let it spread through the photo. The
+flip at a near-zero gradient changes one step, and 20 steps let it spread through the photo.
+Targeted runs have far more such gradients: once the network is sure of the target, the gradient
+of its loss underflows to almost zero, and its sign becomes rounding noise. The
 NumPy PGD equals the PyTorch PGD exactly in float64 (tests).
 
 ### The NumPy network and PyTorch agree
