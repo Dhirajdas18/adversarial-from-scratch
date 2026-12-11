@@ -36,6 +36,7 @@ testpaths = ["tests"]
 [dependency-groups]
 dev = [
     "adversarial-robustness-toolbox>=1.20.1",
+    "autoattack",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]
@@ -44,6 +45,7 @@ dev = [
 # macOS keeps PyPI's build, which has the MPS backend.
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+autoattack = { git = "https://github.com/fra31/auto-attack", rev = "a39220048b3c9f2cca9a4d3a54604793c68eca7e" }
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

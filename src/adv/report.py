@@ -830,3 +830,21 @@ def topic5(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
     _t5_grads_chart(params["normal"][first], rb[first], X, y, fig_dir)
     (data_dir / "t5.json").write_text(json.dumps(result, indent=1))
     return result
+
+
+def _autoattack(p, X, y, eps, device=None, attacks=None, batch=1000, seed=0) -> np.ndarray:
+    """AutoAttack (fra31, standard version; or only `attacks` via the custom version).
+    Returns, per photo, whether the network still gets it right after the attack."""
+    from autoattack import AutoAttack
+
+    dev = device or str(_device())
+    m = torchnet.from_numpy(p).to(dev).float().eval()
+    kw = {"version": "standard"} if attacks is None else {"version": "custom",
+                                                          "attacks_to_run": attacks}
+    aa = AutoAttack(m, norm="Linf", eps=eps, device=dev, seed=seed, verbose=False, **kw)
+    xa = aa.run_standard_evaluation(torch.tensor(X, dtype=torch.float32),
+                                    torch.tensor(y).long(), bs=batch)
+    with torch.no_grad():
+        pred = torch.cat([m(xa[i:i + batch].to(dev)).argmax(1).cpu()
+                          for i in range(0, len(X), batch)]).numpy()
+    return pred == y

@@ -136,3 +136,17 @@ def test_topic5_writes_outputs(tmp_path):
     assert abs(sm["clean_cost_points"] - 100 * (d["normal"]["clean"]["mean"]
                                                 - d["pgd"]["clean"]["mean"])) < 1e-9
     assert sm["cells"] == 12 and 0 <= sm["cells_pgd_above_fgsm"] <= 12
+
+
+def test_autoattack_mask_only_keeps_photos_the_network_had_right(tmp_path):
+    from adv import net
+    from adv.report import _autoattack
+
+    p = net.init(0)
+    X, y = data.load(False)
+    X, y = X[:20], y[:20]
+    right = net.predict(p, X) == y
+    for attacks in (None, ["square"]):
+        m = _autoattack(p, X, y, 8 / 255, device="cpu", attacks=attacks)
+        assert m.shape == (20,) and m.dtype == bool
+        assert not (m & ~right).any()  # an attack never makes a wrong photo right
