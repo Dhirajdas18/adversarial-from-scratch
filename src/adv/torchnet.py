@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from adv import data, net
+from adv import data, mlp, net
 
 
 class Net(nn.Module):
@@ -27,6 +27,24 @@ class Net(nn.Module):
         return self.fc(h.flatten(1))
 
 
+class MLP(nn.Module):
+    def __init__(self):
+        super().__init__()
+        for n, (out, inp) in mlp.SIZES.items():
+            setattr(self, n, nn.Linear(inp, out))
+        self.register_buffer("mean", torch.tensor(data.MEAN).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor(data.STD).view(1, 3, 1, 1))
+
+    def forward(self, x):
+        h = ((x - self.mean.to(x.dtype)) / self.std.to(x.dtype)).flatten(1)
+        return self.fc3(F.relu(self.fc2(F.relu(self.fc1(h)))))
+
+
+def keys(p) -> tuple:
+    """The weight names of whichever network these weights belong to."""
+    return mlp.KEYS if "fc1.W" in p else net.KEYS
+
+
 def _name(key):
     n, w = key.split(".")
     return f"{n}.{'weight' if w == 'W' else 'bias'}"
@@ -34,18 +52,24 @@ def _name(key):
 
 def to_numpy(model) -> dict:
     sd = model.state_dict()
-    return {k: sd[_name(k)].detach().cpu().numpy().copy() for k in net.KEYS}
+    return {k: sd[_name(k)].detach().cpu().numpy().copy() for k in keys(sd_keys(sd))}
 
 
 def grads_to_numpy(model) -> dict:
     params = dict(model.named_parameters())
-    return {k: params[_name(k)].grad.detach().cpu().numpy().copy() for k in net.KEYS}
+    return {k: params[_name(k)].grad.detach().cpu().numpy().copy()
+            for k in keys(sd_keys(params))}
 
 
-def from_numpy(p) -> Net:
-    m = Net().to(torch.from_numpy(p["c1.W"]).dtype)
+def sd_keys(sd) -> dict:
+    """PyTorch names (fc1.weight) as our names (fc1.W), so keys() can tell the network."""
+    return {k.replace(".weight", ".W").replace(".bias", ".b"): None for k in sd}
+
+
+def from_numpy(p) -> nn.Module:
+    m = (MLP() if "fc1.W" in p else Net()).to(torch.from_numpy(np.asarray(p[keys(p)[0]])).dtype)
     with torch.no_grad():
-        for k in net.KEYS:
+        for k in keys(p):
             dict(m.named_parameters())[_name(k)].copy_(torch.from_numpy(np.asarray(p[k])))
     return m
 
@@ -68,4 +92,4 @@ def save_npz(model, path: Path) -> None:
 
 def load_npz(path) -> dict:
     with np.load(path) as d:
-        return {k: d[k] for k in net.KEYS}
+        return {k: d[k] for k in keys(d.files)}

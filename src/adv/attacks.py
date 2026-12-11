@@ -4,7 +4,12 @@ pixel stays a valid colour in [0, 1].
 
 import numpy as np
 
-from adv import net
+from adv import mlp, net
+
+
+def _arch(p):
+    """The NumPy module (net = CNN, mlp = dense network) these weights belong to."""
+    return mlp if "fc1.W" in p else net
 
 
 def fgsm(p, x, y, eps):
@@ -13,7 +18,7 @@ def fgsm(p, x, y, eps):
     raises the loss fastest to first order."""
     if eps == 0:
         return x.copy()
-    _, _, dx = net.loss_grads(p, x, y)
+    _, _, dx = _arch(p).loss_grads(p, x, y)
     return np.clip(x + eps * np.sign(dx), 0, 1).astype(x.dtype)
 
 
@@ -30,7 +35,7 @@ def pgd(p, x, y, eps, alpha, steps, delta0=None, target=None):
     xa = x.copy() if delta0 is None else np.clip(x + delta0, 0, 1).astype(x.dtype)
     lab, sign = (y, 1.0) if target is None else (target, -1.0)
     for _ in range(steps):
-        _, _, dx = net.loss_grads(p, xa, lab)
+        _, _, dx = _arch(p).loss_grads(p, xa, lab)
         xa = np.clip(xa + sign * alpha * np.sign(dx), 0, 1)
         xa = (x + np.clip(xa - x, -eps, eps)).astype(x.dtype)
     return xa

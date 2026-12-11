@@ -16,7 +16,7 @@ import torch.nn.functional as F
 
 from adv import data, torchnet
 
-KINDS = ("normal",)  # adversarial training adds "pgd" later
+KINDS = ("normal", "mlp")  # normal = the CNN; mlp = the dense network (transfer); "pgd" later
 
 
 def _augment(x, gen):
@@ -60,7 +60,7 @@ def train(kind="normal", seed=0, epochs=30, device="mps", limit=None, out=Path("
     Xtr, ytr = torch.tensor(X[tr], device=dev), torch.tensor(y[tr], device=dev)
     Xva, yva = torch.tensor(X[va], device=dev), torch.tensor(y[va], device=dev)
     torch.manual_seed(seed)
-    model = torchnet.Net().to(dev)
+    model = (torchnet.MLP() if kind == "mlp" else torchnet.Net()).to(dev)
     opt = torchnet.sgd(model, lr)
     steps = math.ceil(len(tr) / batch)
     sched = torch.optim.lr_scheduler.LambdaLR(  # cosine from lr to 0 over every step

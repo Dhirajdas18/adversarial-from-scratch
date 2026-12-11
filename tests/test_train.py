@@ -59,3 +59,12 @@ def test_resume_refuses_other_settings(tmp_path):
         train.train(out=tmp_path / "runs", models=tmp_path / "models", **other)
     with pytest.raises(ValueError, match="different settings"):
         train.train(out=tmp_path / "runs", models=tmp_path / "models", **{**KW, "epochs": 3})
+
+
+@needs_data
+def test_train_mlp_runs_and_saves(tmp_path):
+    from adv import mlp
+
+    r = train.train("mlp", seed=0, epochs=1, device="cpu", limit=256, out=tmp_path / "runs",
+                    models=tmp_path / "models")
+    assert set(torchnet.load_npz(r["path"])) == set(mlp.KEYS)
