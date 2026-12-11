@@ -495,11 +495,11 @@ def _groups(mat) -> dict:
     """Mean and range of a 6 x 6 source-by-target table over the pair groups of the plan."""
     m = np.array(mat)
     arch = [a for a, _, _ in NETS]
-    pick = {"white_box": [], "cnn_to_cnn": [], "mlp_to_mlp": [], "cnn_to_mlp": [],
-            "mlp_to_cnn": []}
+    pick = {"cnn_self": [], "mlp_self": [], "cnn_to_cnn": [], "mlp_to_mlp": [],
+            "cnn_to_mlp": [], "mlp_to_cnn": []}
     for i, a in enumerate(arch):
         for j, b in enumerate(arch):
-            key = "white_box" if i == j else f"{a.lower()}_to_{b.lower()}"
+            key = f"{a.lower()}_self" if i == j else f"{a.lower()}_to_{b.lower()}"
             pick[key].append(float(m[i, j]))
     return {k: _stats(v) for k, v in pick.items() if v}
 
@@ -599,7 +599,7 @@ def _why_chart(result, fig_dir) -> None:
     ax.set_xlabel(f"pixel-gradient signs that agree between the two networks ({N_WHY:,} photos)")
     ax.set_ylabel("accuracy points lost beyond\nrandom noise of the same size")
     ax.legend(frameon=False, fontsize=9, loc="center left", bbox_to_anchor=(0.3, 0.5))
-    ax.set_title("Where gradients agree only by chance, the noise does not transfer")
+    ax.set_title("Where gradients barely agree, the noise barely transfers")
     plots.save(fig, fig_dir, "t4_why", animate=False)
 
 
@@ -618,8 +618,10 @@ def topic4(out: Path = Path("docs"), animate: bool = True, models: Path = Path("
     tgt = _targets(y, 0)
     guess = lambda p, xa: _predict_all(p, xa).argmax(1)  # noqa: E731
     clean = [float((guess(p, X) == y).mean()) for p in params]
-    rand = [float((guess(p, attacks.random_sign(X, EPS_HEAD, np.random.default_rng(0))) == y)
-                  .mean()) for p in params]
+    g_rand = [guess(p, attacks.random_sign(X, EPS_HEAD, np.random.default_rng(0))) for p in params]
+    rand = [float((g == y).mean()) for g in g_rand]
+    # chance baseline for targeted success: how often random noise alone lands on the target class
+    chance = [float((g == tgt).mean()) for g in g_rand]
     fg, pg, ts = [], [], []
     for (_, _, s), src in zip(NETS, params, strict=True):
         xf = _fgsm_all(src, X, y, EPS_HEAD)
@@ -642,7 +644,12 @@ def topic4(out: Path = Path("docs"), animate: bool = True, models: Path = Path("
               for k, m in (("fgsm", fg), ("pgd", pg))}
     result = {
         "nets": names, "test_photos": len(X), "eps": EPS_HEAD, "clean": clean,
-        "random": rand, "fgsm": fg, "pgd": pg, "targeted_success": ts, "beyond_random": beyond,
+        "random": rand, "targeted_chance": chance, "fgsm": fg, "pgd": pg,
+        "targeted_success": ts, "beyond_random": beyond,
+        "by_arch": {a.lower(): {k: _stats([v[i] for i, n in enumerate(NETS) if n[0] == a])
+                                for k, v in (("clean", clean), ("random", rand),
+                                             ("targeted_chance", chance))}
+                    for a in ("CNN", "MLP")},
         "groups": {"fgsm": _groups(fg), "pgd": _groups(pg), "targeted_success": _groups(ts),
                    "fgsm_beyond_random": _groups(beyond["fgsm"]),
                    "pgd_beyond_random": _groups(beyond["pgd"])},

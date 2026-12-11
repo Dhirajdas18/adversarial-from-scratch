@@ -185,29 +185,33 @@ Accuracy of the target under PGD noise built on the source (mean and range over 
 | dense → CNN (9 pairs) | 76.5% (76.0–77.1) | 84.1% | 74.5% | −2.0 points |
 
 - **Noise transfers between networks of the same kind.** Built on one CNN, it leaves a CNN
-  trained from a different seed at 7.3%, nearly as bad as on the network it was built on (0.0%).
-- **It does not transfer between the two architectures.** CNN noise costs the dense network 1.1
-  points more than random noise does; dense-network noise costs the CNN 2.0 points *less* than
+  trained from a different seed at 7.3%: of the 74.5% that random noise of the same size leaves,
+  it takes away 67.2 points. On the network it was built on, it leaves 0.0%.
+- **It barely transfers between the two architectures.** CNN noise costs the dense network only
+  1.1 points more than random noise does; dense-network noise costs the CNN 2.0 points *less* than
   random noise of the same size.
 - **Aiming transfers less.** Targeted PGD reaches its chosen class on 99.99–100% of photos on the
-  CNN it was built on, 39.5% (37.0–41.2) on another CNN, and 5.3% on the dense network.
+  CNN it was built on and 39.5% (37.0–41.2) on another CNN, where random noise alone lands on the
+  target 2.6% of the time. On the dense network it reaches 5.3%, about what random noise alone
+  gives there (5.0%): no transfer.
 
 <a href="docs/img/t4_why.png"><img src="docs/img/t4_why.png" alt="Accuracy points lost beyond random noise against the share of pixel-gradient signs that agree between two networks: CNN pairs 55% and 67 points, dense pairs 70% and 40 points, cross pairs 50.4% and about 0 points"></a>
 
 **Why:** an attack follows the sign of the pixel gradient. On 1,000 test photos, two CNNs agree on
 the sign of 54.7% of pixel gradients and two dense networks on 70.2%, while a CNN and a dense
-network agree on 50.4%, which is what coin flips would give. Where the gradients agree only by
-chance, the noise does nothing beyond random noise. More agreement does not simply mean more
+network agree on 50.4%, barely above the 50% that coin flips would give. Where the gradients
+agree barely more than by chance, the noise does almost nothing beyond random noise. More agreement does not simply mean more
 transfer, though: the dense pairs agree more than the CNN pairs but lose fewer points.
 
-<a href="docs/img/t4_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t4_eps.png"><img src="docs/img/t4_eps.gif" alt="Accuracy against noise size for noise built on CNN s0: on CNN s0 itself PGD gives 0.1% at 4/255 and 0% from 8/255; on CNN s1 transferred PGD falls to 7.1% at 8/255 and 0.4% at 16/255, transferred FGSM to 27.6% and 15.4%; on the dense network both stay near 53%"></picture></a>
+<a href="docs/img/t4_eps.png"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/img/t4_eps.png"><img src="docs/img/t4_eps.gif" alt="Accuracy against noise size for noise built on CNN s0: on CNN s0 itself PGD gives 0.05% at 4/255 and 0% from 8/255; on CNN s1 transferred PGD falls to 7.1% at 8/255 and 0.4% at 16/255, transferred FGSM to 27.6% and 15.4%; on the dense network both stay near 53%"></picture></a>
 
 Across noise sizes (noise built on CNN s0): on another CNN, transferred PGD falls to 7.1% at 8/255
 and 0.4% at 16/255, and stays stronger than transferred FGSM (27.6% and 15.4%). On the dense
-network both stay between 51.9% and 54.2% at every size.
+network both stay between 51.9% and 54.0% at every nonzero size.
 
-So a CNN like this is not safe just because its weights are secret: an attacker who trains a
-similar network can build noise that fools it.
+So a CNN like this is not safe just because its weights are secret: an attacker who trains the
+same architecture on the same photos (here only the seed differed) can build noise that fools it.
+Noise built on a different architecture did not.
 
 ### The NumPy network and PyTorch agree
 

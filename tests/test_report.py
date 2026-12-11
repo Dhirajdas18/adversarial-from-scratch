@@ -79,12 +79,26 @@ def test_topic4_writes_outputs(tmp_path):
     d = json.loads((tmp_path / "docs" / "data" / "t4.json").read_text())
     assert d["nets"] == ["CNN s0", "CNN s1", "CNN s2", "MLP s0", "MLP s1", "MLP s2"]
     assert all(len(r) == 6 for r in d["pgd"]) and len(d["pgd"]) == 6
-    assert set(d["groups"]["pgd"]) == {"white_box", "cnn_to_cnn", "mlp_to_mlp", "cnn_to_mlp",
-                                       "mlp_to_cnn"}
-    assert len(d["groups"]["pgd"]["cnn_to_mlp"]) == 3  # mean, min, max
+    import numpy as np
+
+    pg = np.array(d["pgd"])
+    off = ~np.eye(3, dtype=bool)
+    blocks = {"cnn_self": np.diag(pg[:3, :3]), "mlp_self": np.diag(pg[3:, 3:]),
+              "cnn_to_cnn": pg[:3, :3][off], "mlp_to_mlp": pg[3:, 3:][off],
+              "cnn_to_mlp": pg[:3, 3:].ravel(), "mlp_to_cnn": pg[3:, :3].ravel()}
+    assert set(d["groups"]["pgd"]) == set(blocks)
+    for k, v in blocks.items():
+        assert abs(d["groups"]["pgd"][k]["mean"] - v.mean()) < 1e-12, k
+        assert d["groups"]["pgd"][k]["min"] == v.min() and d["groups"]["pgd"][k]["max"] == v.max()
+    for arch, sl in (("cnn", slice(0, 3)), ("mlp", slice(3, 6))):
+        a = d["by_arch"][arch]
+        assert abs(a["clean"]["mean"] - np.mean(d["clean"][sl])) < 1e-12
+        assert abs(a["random"]["mean"] - np.mean(d["random"][sl])) < 1e-12
+        assert 0 <= a["targeted_chance"]["mean"] <= 1
     assert all(abs(d["why"]["sign_agreement"][i][i] - 1) < 1e-12 for i in range(6))
     assert d["eps_sweep"]["white_box"]["pgd"][0] == d["clean"][0]  # eps 0 = clean
     # paired control: harm beyond random noise of the same size on the same target
     for k in ("fgsm", "pgd"):
-        assert abs(d["beyond_random"][k][1][3] - (d["random"][3] - d[k][1][3])) < 1e-12
+        br = np.array(d["beyond_random"][k])
+        assert np.allclose(br, np.array(d["random"])[None, :] - np.array(d[k]), atol=1e-12)
         assert set(d["groups"][f"{k}_beyond_random"]) == set(d["groups"]["pgd"])
