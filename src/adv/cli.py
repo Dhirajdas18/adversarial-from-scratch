@@ -17,7 +17,7 @@ def main() -> None:
     tr.add_argument("--limit", type=int, default=None, help="first N photos only (quick checks)")
     tr.add_argument("--out", type=Path, default=Path("runs"))
     rep = sub.add_parser("report", help="rebuild one topic's charts and numbers")
-    rep.add_argument("topic", choices=["1", "2", "3", "4"])
+    rep.add_argument("topic", choices=["1", "2", "3", "4", "5"])
     rep.add_argument("--out", type=Path, default=Path("docs"))
     rep.add_argument("--no-gif", action="store_true", help="PNG only (faster)")
     args = parser.parse_args()

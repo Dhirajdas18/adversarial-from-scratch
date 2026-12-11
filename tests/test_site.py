@@ -78,3 +78,10 @@ def test_lab_has_fgsm_pgd_and_aim_controls():
 def test_pgd_shows_busy_state_and_coalesces_slider_runs():
     js = (SITE / "lab.js").read_text()
     assert "aria-busy" in js and "clearTimeout" in js
+
+
+def test_lab_offers_the_robust_network():
+    html, js = (SITE / "index.html").read_text(), (SITE / "lab.js").read_text()
+    build = (SITE.parent / "scripts" / "build_site.py").read_text()
+    assert '<select id="net"' in html and '<label for="net"' in html
+    assert "data/pgd_s0.json" in js and '"pgd"' in build

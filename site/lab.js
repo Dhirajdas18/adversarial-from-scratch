@@ -38,11 +38,13 @@ function showTop(probs) {
 }
 
 async function main() {
-  const [w, ph] = await Promise.all([
+  const [w, wr, ph] = await Promise.all([
     fetch("data/normal_s0.json").then((r) => r.json()),
+    fetch("data/pgd_s0.json").then((r) => r.json()),
     fetch("data/lab_photos.json").then((r) => r.json()),
   ]);
-  const params = decodeWeights(w);
+  const nets = { normal: decodeWeights(w), pgd: decodeWeights(wr) };
+  let params = nets.normal;
   const photos = ph.b64.map(toPhoto);
   const grid = $("photos");
   const buttons = photos.map((px, i) => {
@@ -87,6 +89,12 @@ async function main() {
   // re-run on release, not on every tick
   eps.addEventListener("change", () => { if (shown) run(shown); });
   aim.addEventListener("change", () => { if (shown) run(shown); });
+  $("net").addEventListener("change", () => {
+    params = nets[$("net").value];
+    const method = shown;
+    pick(current); // the new network's view of the clean photo
+    if (method) run(method);
+  });
   $("fgsm").addEventListener("click", () => run("FGSM"));
   $("pgd").addEventListener("click", () => run("PGD"));
   function clearAttack() {

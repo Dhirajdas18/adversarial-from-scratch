@@ -662,3 +662,144 @@ def topic4(out: Path = Path("docs"), animate: bool = True, models: Path = Path("
     _why_chart(result, fig_dir)
     (data_dir / "t4.json").write_text(json.dumps(result, indent=1))
     return result
+
+
+EPS_BIG = 64 / 255  # sanity: a noise this large must break any model
+
+
+def _t5_eps_chart(result, fig_dir, animate) -> None:
+    import matplotlib.pyplot as plt
+
+    e255 = [round(e * 255) for e in result["eps"]]
+    fig, ax = plt.subplots(figsize=(8.5, 4.4))
+    for kind, color, label in (("normal", plots.SERIES[7], "normal training"),
+                               ("pgd", plots.SERIES[0], "adversarial training")):
+        for att, ls in (("pgd", "-"), ("fgsm", "--")):
+            per = np.array(result[kind][att]["per_seed"])
+            for row in per:
+                ax.plot(e255, row, color=color, lw=0.7, ls=ls, alpha=0.4)
+            ax.plot(e255, per.mean(0), color=color, lw=2.2, ls=ls, marker="o", ms=4,
+                    label=f"{label}, {att.upper()}")
+    ax.axvline(8, color=plots.TEXT_2, lw=0.8, ls=":")
+    ax.text(8.2, 0.92, "8/255: the budget it was trained for", fontsize=8.5, color=plots.TEXT_2)
+    ax.set_xticks(e255)
+    ax.set_ylim(0, 1)
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    ax.set_xlabel("noise size ε, in 255ths (largest change to any pixel)")
+    ax.set_ylabel("accuracy on the 10,000 test photos")
+    ax.legend(loc="upper right", bbox_to_anchor=(1, 0.86), frameon=False, fontsize=9)
+    ax.set_title("Training on attacked photos buys robustness and costs clean accuracy")
+    plots.save(fig, fig_dir, "t5_eps", animate)
+
+
+def _t5_curves_chart(hist, fig_dir) -> None:
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.2))
+    for kind, key, color, ls, label in (
+            ("normal", "val_acc", plots.SERIES[7], "-", "normal training: clean"),
+            ("pgd", "val_acc", plots.SERIES[0], "-", "adversarial training: clean"),
+            ("pgd", "val_robust", plots.SERIES[0], "--",
+             f"adversarial training: PGD-10 at 8/255 ({N_VAL_ROBUST_LABEL})")):
+        for i, h in enumerate(hist[kind]):
+            ax.plot([r["epoch"] for r in h], [r[key] for r in h], color=color, ls=ls, lw=1.6,
+                    label=label if i == 0 else None)
+    ax.set_ylim(0, 1)
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    ax.set_xlabel("epoch")
+    ax.set_ylabel("validation accuracy")
+    ax.legend(loc="lower right", frameon=False, fontsize=9)
+    ax.set_title("Validation accuracy while training (3 seeds each)")
+    plots.save(fig, fig_dir, "t5_curves", animate=False)
+
+
+N_VAL_ROBUST_LABEL = "first 1,000 validation photos"
+
+
+def _t5_grads_chart(normal, robust, X, y, fig_dir, n=6) -> None:
+    """Pixel gradients of the true-label loss, each scaled to its own largest |value|:
+    grey = 0, bright/dark = the direction that raises the loss."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(3, n, figsize=(11, 6.2))
+    rows = (("photo", None), ("normal training", normal), ("adversarial training", robust))
+    for r, (label, p) in enumerate(rows):
+        imgs = X[:n] if p is None else _input_grads(p, X[:n], y[:n]).reshape(n, 3, 32, 32)
+        for j in range(n):
+            img = imgs[j] if p is None else 0.5 + 0.5 * imgs[j] / np.abs(imgs[j]).max()
+            ax = axes[r, j]
+            ax.imshow(np.clip(img, 0, 1).transpose(1, 2, 0), interpolation="nearest")
+            ax.set_xticks([])
+            ax.set_yticks([])
+            ax.grid(False)
+            if r == 0:
+                ax.set_title(data.CLASSES[y[j]], fontsize=9)
+        axes[r, 0].set_ylabel(label, fontsize=10, color=plots.TEXT_2)
+    fig.suptitle("Which way each pixel would have to move to hurt the network (seed 0)",
+                 x=0.02, ha="left", fontsize=12, fontweight="semibold", color=plots.TEXT)
+    fig.tight_layout()
+    plots.save(fig, fig_dir, "t5_grads", animate=False)
+
+
+def topic5(out: Path = Path("docs"), animate: bool = True, seeds=(0, 1, 2),
+           models: Path = Path("models"), n_test=None, n_art=500, steps_sweep=STEP_SWEEP) -> dict:
+    plots.style()
+    fig_dir, data_dir = out / "img", out / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    X, y = data.load(False)
+    if n_test:
+        X, y = X[:n_test], y[:n_test]
+    acc = lambda p, xa: float((_predict_all(p, xa).argmax(1) == y).mean())  # noqa: E731
+    result = {"eps": list(EPS), "test_photos": len(X), "steps_used": PGD_STEPS, "alpha": "eps/4"}
+    params, hist = {}, {}
+    for kind in ("normal", "pgd"):
+        params[kind] = {s: torchnet.load_npz(models / f"{kind}_s{s}.npz") for s in seeds}
+        hist[kind] = [json.loads((models / f"{kind}_s{s}.json").read_text())["history"]
+                      for s in seeds]
+        fg = [[acc(params[kind][s], _fgsm_all(params[kind][s], X, y, e)) for e in EPS]
+              for s in seeds]
+        pg = [[acc(params[kind][s], _pgd_all(params[kind][s], X, y, e, PGD_STEPS, e / 4, s))
+               for e in EPS] for s in seeds]
+        i8 = EPS.index(EPS_HEAD)
+        worst = [min(f[i8], p[i8]) for f, p in zip(fg, pg, strict=True)]
+        secs = [float(np.median([r["seconds"] for r in h])) for h in hist[kind]]
+        result[kind] = {"fgsm": {"per_seed": fg, "mean": np.mean(fg, 0).tolist()},
+                        "pgd": {"per_seed": pg, "mean": np.mean(pg, 0).tolist()},
+                        "clean": _stats([r[0] for r in pg]),
+                        "robust_8_min_over_attacks": _stats(worst),
+                        "seconds_per_epoch_median": _stats(secs)}
+    rb = params["pgd"]
+    sw = np.array([[acc(rb[s], _pgd_all(rb[s], X, y, EPS_HEAD, k, EPS_HEAD / 4, s))
+                    for k in steps_sweep] for s in seeds])
+    big = [acc(rb[s], _pgd_all(rb[s], X, y, EPS_BIG, PGD_STEPS, EPS_BIG / 4, s)) for s in seeds]
+    pg_r = np.array(result["pgd"]["pgd"]["per_seed"])
+    fg_r = np.array(result["pgd"]["fgsm"]["per_seed"])
+    sanity = {"pgd_le_fgsm_every_eps_and_seed": bool(np.all(pg_r <= fg_r)),
+              "steps_largest_rise": float(np.max(np.diff(sw, axis=1))) if sw.shape[1] > 1
+              else 0.0,
+              "acc_at_64_max": float(max(big))}
+    sanity["steps_never_help_ok"] = sanity["steps_largest_rise"] <= 0.001
+    sanity["acc_at_64_ok"] = sanity["acc_at_64_max"] <= 0.01
+    sanity["all_passed"] = (sanity["pgd_le_fgsm_every_eps_and_seed"]
+                            and sanity["steps_never_help_ok"] and sanity["acc_at_64_ok"])
+    first = seeds[0]
+    art = _pgd_art_match(rb[first], X[:n_art], y[:n_art])["untargeted"]
+    ours_acc = 1 - art["ours_hit"] / art["photos"]
+    art_acc = 1 - art["art_hit"] / art["photos"]
+    result.update({
+        "steps": {"steps": list(steps_sweep), "per_seed": sw.tolist(),
+                  "mean": sw.mean(0).tolist()},
+        "eps_64": {"per_seed": big},
+        "sanity": sanity,
+        "art_match": {**art, "ours_acc": ours_acc, "art_acc": art_acc,
+                      "same_guess_ok": art["same_guess"] >= 0.99 * art["photos"],
+                      "acc_within_1_point": abs(ours_acc - art_acc) <= 0.01},
+        "val_final": {k: {"clean": _stats([h[-1]["val_acc"] for h in hist[k]])}
+                      for k in ("normal", "pgd")},
+    })
+    result["val_final"]["pgd"]["robust"] = _stats([h[-1]["val_robust"] for h in hist["pgd"]])
+    _t5_eps_chart(result, fig_dir, animate)
+    _t5_curves_chart(hist, fig_dir)
+    _t5_grads_chart(params["normal"][first], rb[first], X, y, fig_dir)
+    (data_dir / "t5.json").write_text(json.dumps(result, indent=1))
+    return result

@@ -3,7 +3,7 @@ import json
 import pytest
 
 from adv import data, train
-from adv.report import topic1, topic2, topic3, topic4
+from adv.report import topic1, topic2, topic3, topic4, topic5
 
 pytestmark = pytest.mark.skipif(not data.available(), reason="CIFAR-10 not cached")
 
@@ -102,3 +102,28 @@ def test_topic4_writes_outputs(tmp_path):
         br = np.array(d["beyond_random"][k])
         assert np.allclose(br, np.array(d["random"])[None, :] - np.array(d[k]), atol=1e-12)
         assert set(d["groups"][f"{k}_beyond_random"]) == set(d["groups"]["pgd"])
+
+
+def test_topic5_writes_outputs(tmp_path):
+    models = tmp_path / "models"
+    for kind in ("normal", "pgd"):
+        for s in (0, 1):
+            train.train(kind, seed=s, epochs=1, device="cpu", limit=256, out=tmp_path / "runs",
+                        models=models)
+    topic5(tmp_path / "docs", animate=False, seeds=(0, 1), models=models, n_test=100, n_art=10,
+           steps_sweep=(1, 5))
+    for name in ("t5_eps", "t5_curves", "t5_grads"):
+        assert (tmp_path / "docs" / "img" / f"{name}.png").exists()
+    d = json.loads((tmp_path / "docs" / "data" / "t5.json").read_text())
+    for kind in ("normal", "pgd"):
+        k = d[kind]
+        assert len(k["pgd"]["per_seed"]) == 2 and len(k["fgsm"]["mean"]) == 6
+        i8 = d["eps"].index(8 / 255)
+        pairs = zip(k["fgsm"]["per_seed"], k["pgd"]["per_seed"], strict=True)
+        worst = [min(f[i8], g[i8]) for f, g in pairs]
+        w = k["robust_8_min_over_attacks"]
+        assert (w["min"], w["max"]) == (min(worst), max(worst))
+    s = d["sanity"]
+    assert s["all_passed"] == (s["pgd_le_fgsm_every_eps_and_seed"] and s["steps_never_help_ok"]
+                               and s["acc_at_64_ok"])
+    assert d["art_match"]["photos"] == 10 and "robust" in d["val_final"]["pgd"]
